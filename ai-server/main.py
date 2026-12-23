@@ -1024,7 +1024,9 @@ def run_diffusers_image(
         if "turbo" not in model_id.lower() and "schnell" not in model_id.lower():
             _IMAGE_PIPE.scheduler = DPMSolverMultistepScheduler.from_config(
                 _IMAGE_PIPE.scheduler.config,
+                algorithm_type="dpmsolver++",
                 use_karras_sigmas=True,
+                final_sigmas_type="sigma_min",
             )
         if hasattr(_IMAGE_PIPE, "enable_attention_slicing"):
             _IMAGE_PIPE.enable_attention_slicing("max")
