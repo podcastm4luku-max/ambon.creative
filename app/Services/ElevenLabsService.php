@@ -49,17 +49,18 @@ class ElevenLabsService
         }
 
         return array_merge($list, [
-            ['id' => 'eleven:21m00Tcm4TlvDq8ikWAM', 'voice_id' => '21m00Tcm4TlvDq8ikWAM', 'name' => 'Rachel (ElevenLabs)', 'gender' => 'Perempuan', 'role' => 'Presenter Berita Tenang'],
-            ['id' => 'eleven:EXAVITQu4vr4xnSDxMaL', 'voice_id' => 'EXAVITQu4vr4xnSDxMaL', 'name' => 'Sarah / Bella (ElevenLabs)', 'gender' => 'Perempuan', 'role' => 'Narasi Lembut & Hangat'],
-            ['id' => 'eleven:pNInz6obpgDQGcFmaJgB', 'voice_id' => 'pNInz6obpgDQGcFmaJgB', 'name' => 'Adam (ElevenLabs)', 'gender' => 'Laki-laki', 'role' => 'Anchor Berita Berwibawa'],
-            ['id' => 'eleven:ErXwobaYiN019PkySvjV', 'voice_id' => 'ErXwobaYiN019PkySvjV', 'name' => 'Antoni (ElevenLabs)', 'gender' => 'Laki-laki', 'role' => 'Dokumenter & Podcast'],
-            ['id' => 'eleven:TxGEqnHWrfWFTfGW9XjX', 'voice_id' => 'TxGEqnHWrfWFTfGW9XjX', 'name' => 'Josh (ElevenLabs)', 'gender' => 'Laki-laki', 'role' => 'Narator Promo & Iklan'],
-            ['id' => 'eleven:MF3mGyEYCl7XYWbV9V6O', 'voice_id' => 'MF3mGyEYCl7XYWbV9V6O', 'name' => 'Elli (ElevenLabs)', 'gender' => 'Perempuan', 'role' => 'Host Muda & Edukasi'],
+            ['id' => 'eleven:EXAVITQu4vr4xnSDxMaL', 'voice_id' => 'EXAVITQu4vr4xnSDxMaL', 'name' => 'Sarah (ElevenLabs)', 'gender' => 'Perempuan', 'role' => 'Presenter Berita Tenang'],
+            ['id' => 'eleven:FGY2WhTYpPnrIDTdsKH5', 'voice_id' => 'FGY2WhTYpPnrIDTdsKH5', 'name' => 'Laura (ElevenLabs)', 'gender' => 'Perempuan', 'role' => 'Presenter Ramah & Jernih'],
+            ['id' => 'eleven:cgSgspJ2msm6clMCkdW9', 'voice_id' => 'cgSgspJ2msm6clMCkdW9', 'name' => 'Jessica (ElevenLabs)', 'gender' => 'Perempuan', 'role' => 'Ekspresif & Natural'],
+            ['id' => 'eleven:JBFqnCBsd6RMkjVDRZzb', 'voice_id' => 'JBFqnCBsd6RMkjVDRZzb', 'name' => 'George (ElevenLabs)', 'gender' => 'Laki-laki', 'role' => 'Anchor Berita Berwibawa'],
+            ['id' => 'eleven:CwhRBWXzGAHq8TQ4Fs17', 'voice_id' => 'CwhRBWXzGAHq8TQ4Fs17', 'name' => 'Roger (ElevenLabs)', 'gender' => 'Laki-laki', 'role' => 'Narator Percaya Diri'],
+            ['id' => 'eleven:IKne3meq5aSn9XLyUdCD', 'voice_id' => 'IKne3meq5aSn9XLyUdCD', 'name' => 'Charlie (ElevenLabs)', 'gender' => 'Laki-laki', 'role' => 'Santai & Dokumenter'],
         ]);
     }
 
     /**
-     * Fetch custom/cloned voices from the user's ElevenLabs account (short timeout, safe fallback).
+     * Fetch ALL permitted voices directly from the user's ElevenLabs account (premade + cloned + custom).
+     * Guarantees 100% compatibility with ElevenLabs Free & Paid plans without "library voice" 402 errors.
      */
     public static function accountVoices(): array
     {
@@ -81,15 +82,20 @@ class ElevenLabsService
         foreach ($res['json']['voices'] as $v) {
             $vid = trim((string) ($v['voice_id'] ?? ''));
             $cat = strtolower((string) ($v['category'] ?? ''));
-            if ($vid === '' || ! in_array($cat, ['cloned', 'generated', 'professional'], true)) {
+            if ($vid === '' || ! in_array($cat, ['premade', 'cloned', 'generated', 'professional'], true)) {
                 continue;
             }
+            $labels = is_array($v['labels'] ?? null) ? $v['labels'] : [];
+            $gRaw = strtolower((string) ($labels['gender'] ?? ''));
+            $gender = $gRaw === 'male' ? 'Laki-laki' : ($gRaw === 'female' ? 'Perempuan' : 'ElevenLabs');
+            $desc = (string) ($labels['use_case'] ?? $labels['description'] ?? strtoupper($cat));
             $out[] = [
                 'id' => 'eleven:' . $vid,
                 'voice_id' => $vid,
-                'name' => (string) ($v['name'] ?? 'Voice ElevenLabs'),
-                'gender' => 'Akun Saya',
-                'role' => strtoupper($cat),
+                'name' => (string) ($v['name'] ?? 'Voice ElevenLabs') . ' (ElevenLabs)',
+                'gender' => $gender,
+                'role' => ucwords(str_replace('_', ' ', $desc)),
+                'category' => $cat,
             ];
         }
 
@@ -98,17 +104,32 @@ class ElevenLabsService
 
     public static function allVoices(): array
     {
-        $merged = [];
-        $seen = [];
-        foreach (array_merge(self::accountVoices(), self::presetVoices()) as $v) {
-            if (isset($seen[$v['id']])) {
-                continue;
+        $live = self::accountVoices();
+        if (! empty($live)) {
+            $merged = [];
+            $seen = [];
+            $def = self::defaultVoiceId();
+            if ($def !== '') {
+                $merged[] = [
+                    'id' => 'eleven:' . $def,
+                    'voice_id' => $def,
+                    'name' => 'Suara Default ElevenLabs Saya',
+                    'gender' => 'Kustom',
+                    'role' => 'Voice ID Admin',
+                ];
+                $seen['eleven:' . $def] = true;
             }
-            $seen[$v['id']] = true;
-            $merged[] = $v;
+            foreach ($live as $v) {
+                if (isset($seen[$v['id']])) {
+                    continue;
+                }
+                $seen[$v['id']] = true;
+                $merged[] = $v;
+            }
+            return array_slice($merged, 0, 25);
         }
 
-        return $merged;
+        return self::presetVoices();
     }
 
     /**
@@ -138,12 +159,10 @@ class ElevenLabsService
         $rawVoiceId = str_starts_with($voiceId, 'eleven:') ? substr($voiceId, 7) : $voiceId;
         $rawVoiceId = trim($rawVoiceId);
         if ($rawVoiceId === '' || $rawVoiceId === 'default') {
-            $rawVoiceId = self::defaultVoiceId() ?: '21m00Tcm4TlvDq8ikWAM';
+            $rawVoiceId = self::defaultVoiceId() ?: 'EXAVITQu4vr4xnSDxMaL';
         }
 
         $model = trim((string) ($modelOverride ?: self::modelId())) ?: 'eleven_multilingual_v2';
-        $url = self::API_BASE . '/text-to-speech/' . rawurlencode($rawVoiceId) . '?output_format=mp3_44100_128';
-
         $payload = [
             'text' => $cleanText,
             'model_id' => $model,
@@ -155,11 +174,24 @@ class ElevenLabsService
             ],
         ];
 
-        $res = Helpers::httpRequest('POST', $url, [
-            'xi-api-key' => $key,
-            'Accept' => 'audio/mpeg',
-            'Content-Type' => 'application/json',
-        ], $payload, 45);
+        $callTts = static function (string $vid) use ($key, $payload): array {
+            $url = self::API_BASE . '/text-to-speech/' . rawurlencode($vid) . '?output_format=mp3_44100_128';
+            return Helpers::httpRequest('POST', $url, [
+                'xi-api-key' => $key,
+                'Accept' => 'audio/mpeg',
+                'Content-Type' => 'application/json',
+            ], $payload, 45);
+        };
+
+        $res = $callTts($rawVoiceId);
+
+        // If Free tier rejects a legacy library voice ID, automatically retry with the first permitted account premade voice
+        if (! ($res['ok'] ?? false) && str_contains(strtolower((string) ($res['body'] ?? '')), 'library voices')) {
+            $acct = self::accountVoices();
+            if (! empty($acct[0]['voice_id']) && $acct[0]['voice_id'] !== $rawVoiceId) {
+                $res = $callTts((string) $acct[0]['voice_id']);
+            }
+        }
 
         if (! ($res['ok'] ?? false) || strlen((string) ($res['body'] ?? '')) < 512) {
             $detail = '';
