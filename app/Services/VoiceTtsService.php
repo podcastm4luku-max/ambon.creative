@@ -139,13 +139,16 @@ class VoiceTtsService
             . ' -c:a libmp3lame -b:a 128k '
             . escapeshellarg($outputAbs) . ' 2>&1';
 
-        @exec($cmd, $out, $code);
+        FfmpegService::safeExec($cmd, $out, $code);
 
         return $code === 0 && is_file($outputAbs) && filesize($outputAbs) > 512;
     }
 
     private static function synthesizeViaWindowsSapi(string $text, string $outputMp3Abs, array $voice = []): bool
     {
+        if (! FfmpegService::canExec()) {
+            return false;
+        }
         $txtFile = base_path('storage/tts-' . Helpers::randomHex(5) . '.txt');
         $wavFile = base_path('storage/tts-' . Helpers::randomHex(5) . '.wav');
         file_put_contents($txtFile, $text);
@@ -168,7 +171,7 @@ class VoiceTtsService
 
         $encoded = base64_encode((string) mb_convert_encoding($psScript, 'UTF-16LE', 'UTF-8'));
         $cmd = 'powershell -NoProfile -NonInteractive -EncodedCommand ' . $encoded . ' 2>&1';
-        @exec($cmd, $out, $code);
+        FfmpegService::safeExec($cmd, $out, $code);
         @unlink($txtFile);
 
         if ($code !== 0 || ! is_file($wavFile) || filesize($wavFile) < 512) {
@@ -182,7 +185,7 @@ class VoiceTtsService
                 . ' -y -i ' . escapeshellarg($wavFile)
                 . ' -c:a libmp3lame -b:a 128k '
                 . escapeshellarg($outputMp3Abs) . ' 2>&1';
-            @exec($conv, $out2, $code2);
+            FfmpegService::safeExec($conv, $out2, $code2);
             @unlink($wavFile);
 
             return $code2 === 0 && is_file($outputMp3Abs) && filesize($outputMp3Abs) > 512;
@@ -202,7 +205,7 @@ class VoiceTtsService
         $wavFile = base_path('storage/tts-' . Helpers::randomHex(5) . '.wav');
         $voiceLang = $lang === 'en' ? 'en' : 'id';
         $cmd = 'espeak-ng -v ' . escapeshellarg($voiceLang) . ' -w ' . escapeshellarg($wavFile) . ' ' . escapeshellarg($text) . ' 2>&1';
-        @exec($cmd, $out, $code);
+        FfmpegService::safeExec($cmd, $out, $code);
 
         if ($code !== 0 || ! is_file($wavFile)) {
             @unlink($wavFile);
@@ -214,7 +217,7 @@ class VoiceTtsService
             . ' -y -i ' . escapeshellarg($wavFile)
             . ' -c:a libmp3lame -b:a 128k '
             . escapeshellarg($outputMp3Abs) . ' 2>&1';
-        @exec($conv, $out2, $code2);
+        FfmpegService::safeExec($conv, $out2, $code2);
         @unlink($wavFile);
 
         return $code2 === 0 && is_file($outputMp3Abs) && filesize($outputMp3Abs) > 512;

@@ -56,15 +56,41 @@ class FfmpegService
         return $fallback;
     }
 
+    public static function canExec(): bool
+    {
+        if (! function_exists('exec')) {
+            return false;
+        }
+        $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+
+        return ! in_array('exec', $disabled, true);
+    }
+
+    public static function safeExec(string $cmd, ?array &$output = null, ?int &$code = null): bool
+    {
+        $output = [];
+        $code = 127;
+        if (! self::canExec()) {
+            return false;
+        }
+        @exec($cmd, $output, $code);
+
+        return $code === 0;
+    }
+
     public static function isAvailable(): bool
     {
+        if (! self::canExec()) {
+            return false;
+        }
+
         $bin = self::binary();
         if (is_file($bin)) {
             return true;
         }
 
         $cmd = (PHP_OS_FAMILY === 'Windows' ? 'where ' : 'which ') . escapeshellarg($bin) . ' 2>&1';
-        @exec($cmd, $out, $code);
+        self::safeExec($cmd, $out, $code);
 
         return $code === 0 && ! empty($out);
     }
@@ -79,7 +105,7 @@ class FfmpegService
         }
 
         $cmd = escapeshellarg(self::binary()) . ' -i ' . escapeshellarg($absPath) . ' 2>&1';
-        @exec($cmd, $lines);
+        self::safeExec($cmd, $lines, $rc);
         $joined = implode("\n", $lines);
 
         if (preg_match('/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/', $joined, $m)) {
@@ -175,7 +201,7 @@ class FfmpegService
                 . escapeshellarg($outAbs) . ' 2>&1';
         }
 
-        @exec($cmd, $output, $code);
+        self::safeExec($cmd, $output, $code);
         @unlink($listFile);
 
         if ($code === 0 && is_file($outAbs) && filesize($outAbs) > 2048) {
@@ -208,7 +234,7 @@ class FfmpegService
         $bin = escapeshellarg(self::binary());
 
         $cmd = "{$bin} -y -sseof -0.15 -i " . escapeshellarg($abs) . ' -frames:v 1 -q:v 2 ' . escapeshellarg($outAbs) . ' 2>&1';
-        @exec($cmd, $output, $code);
+        self::safeExec($cmd, $output, $code);
 
         if ($code === 0 && is_file($outAbs) && filesize($outAbs) > 512) {
             return '/uploads/media/' . $outName;

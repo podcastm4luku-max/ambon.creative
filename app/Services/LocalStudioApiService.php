@@ -268,7 +268,7 @@ class LocalStudioApiService
             . ' -movflags +faststart '
             . escapeshellarg($outAbs) . ' 2>&1';
 
-        @exec($cmd, $ffmpegOut, $exitCode);
+        FfmpegService::safeExec($cmd, $ffmpegOut, $exitCode);
 
         // Clean up temporary files
         foreach ($tmpFiles as $tf) {
@@ -378,7 +378,7 @@ class LocalStudioApiService
             : '-f lavfi -i ' . escapeshellarg("color=c=0x0b2530:s={$width}x{$height}:d=1");
 
         $cmd = "{$bin} -y {$inArg} -vf " . escapeshellarg($filter) . ' -frames:v 1 ' . escapeshellarg($outAbs) . ' 2>&1';
-        @exec($cmd, $out, $code);
+        FfmpegService::safeExec($cmd, $out, $code);
 
         foreach ($tmpFiles as $tf) {
             if (is_file($tf)) {

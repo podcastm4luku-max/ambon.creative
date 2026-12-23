@@ -228,7 +228,7 @@ class Database
             'google_client_secret' => (string) env('GOOGLE_CLIENT_SECRET', ''),
             'google_redirect_uri' => (string) env('GOOGLE_REDIRECT_URI', ''),
             'admin_google_email' => (string) env('ADMIN_GOOGLE_EMAIL', ''),
-            'security_alert_email' => (string) env('SECURITY_ALERT_EMAIL', ''),
+            'security_alert_email' => (string) env('SECURITY_ALERT_EMAIL', 'podcast.m4luku@gmail.com'),
             'security_telegram_bot_token' => (string) env('SECURITY_TELEGRAM_BOT_TOKEN', ''),
             'security_telegram_chat_id' => (string) env('SECURITY_TELEGRAM_CHAT_ID', ''),
             'security_webhook_url' => (string) env('SECURITY_WEBHOOK_URL', ''),
