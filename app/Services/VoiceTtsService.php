@@ -71,6 +71,15 @@ class VoiceTtsService
             return null;
         }
 
+        // Priority 0: Direct ElevenLabs voice ("eleven:<voice_id>")
+        if (str_starts_with($voiceId, 'eleven:')) {
+            $el = ElevenLabsService::synthesizeToFile($clean, $voiceId);
+            if (($el['ok'] ?? false) && ! empty($el['audio_url'])) {
+                return (string) $el['audio_url'];
+            }
+            return null;
+        }
+
         $cloneSource = '';
         $cloneGender = 'female';
         $effectiveVoiceId = $voiceId;
@@ -78,6 +87,14 @@ class VoiceTtsService
             $cloneId = (int) substr($voiceId, 6);
             $clone = self::findClone($cloneId, $userId, false);
             if ($clone) {
+                // If ElevenLabs Instant Voice Clone exists and API key is active, use ElevenLabs!
+                $elVid = trim((string) ($clone['elevenlabs_voice_id'] ?? ''));
+                if ($elVid !== '' && ElevenLabsService::isConfigured()) {
+                    $el = ElevenLabsService::synthesizeToFile($clean, 'eleven:' . $elVid);
+                    if (($el['ok'] ?? false) && ! empty($el['audio_url'])) {
+                        return (string) $el['audio_url'];
+                    }
+                }
                 $cloneGender = ($clone['gender'] ?? 'female') === 'male' ? 'male' : 'female';
                 $effectiveVoiceId = $cloneGender === 'male' ? 'rendy_anchor' : 'nadya_news';
                 $cloneSource = SelfHostedAiService::toTransferableSource((string) $clone['sample_url'], 'audio/mpeg');

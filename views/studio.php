@@ -4,6 +4,8 @@
 /** @var array $imageEngines */
 /** @var array $tenTools */
 /** @var array $voices */
+/** @var array $elevenVoices */
+/** @var bool $elevenConfigured */
 /** @var array $voiceClones */
 /** @var array $generations */
 /** @var bool $ffmpegReady */
@@ -275,10 +277,15 @@ $gpuLabel = $gpuOnline ? (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'GPU 
                                 <select id="videoVoiceId" class="dstudio-select" style="width:100%;">
                                     <optgroup id="videoCloneOptgroup" label="🧬 Suara Kloning Saya" <?= empty($voiceClones) ? 'style="display:none;"' : '' ?>>
                                         <?php foreach (($voiceClones ?? []) as $vc): ?>
-                                            <option value="clone:<?= (int) $vc['id'] ?>">🧬 [Kloning] <?= Helpers::e((string) $vc['name']) ?> (<?= ($vc['gender'] ?? 'female') === 'male' ? 'Laki-laki' : 'Perempuan' ?>)</option>
+                                            <option value="clone:<?= (int) $vc['id'] ?>">🧬 [Kloning<?= ! empty($vc['elevenlabs_voice_id']) ? ' ElevenLabs' : '' ?>] <?= Helpers::e((string) $vc['name']) ?> (<?= ($vc['gender'] ?? 'female') === 'male' ? 'Laki-laki' : 'Perempuan' ?>)</option>
                                         <?php endforeach; ?>
                                     </optgroup>
-                                    <optgroup label="🎙️ Presenter Bawaan Indonesia">
+                                    <optgroup label="✨ ElevenLabs Audio Pro (Ultra-Realistis)">
+                                        <?php foreach (($elevenVoices ?? []) as $ev): ?>
+                                            <option value="<?= Helpers::e($ev['id']) ?>">✨ <?= Helpers::e($ev['name'] . ' — ' . $ev['role']) ?></option>
+                                        <?php endforeach; ?>
+                                    </optgroup>
+                                    <optgroup label="🎙️ Presenter Bawaan Indonesia (Gratis)">
                                         <?php foreach ($voices as $v): ?>
                                             <option value="<?= Helpers::e($v['id']) ?>"><?= Helpers::e($v['name'] . ' (' . $v['role'] . ')') ?></option>
                                         <?php endforeach; ?>
@@ -507,25 +514,61 @@ $gpuLabel = $gpuOnline ? (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'GPU 
                     </div>
 
                     <div class="dstudio-composer-card">
-                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-                            <strong style="color:#f8fafc;font-size:15px;">🎙️ Audio Studio AI — Uji &amp; Buat Narasi MP3 (Gratis)</strong>
-                            <span class="dstudio-tag-new">48 kHz Stereo</span>
+                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+                            <strong style="color:#f8fafc;font-size:15px;">🎙️ Audio Studio AI — ElevenLabs Pro &amp; Suara Indonesia</strong>
+                            <div style="display:flex;gap:6px;align-items:center;">
+                                <span class="dstudio-tag-hot" style="<?= ! empty($elevenConfigured) ? 'background:rgba(16,185,129,.2);color:#6ee7b7;border-color:rgba(16,185,129,.4);' : '' ?>">
+                                    <?= ! empty($elevenConfigured) ? '✨ ElevenLabs Aktif' : '✨ ElevenLabs (Isi Key di /admin)' ?>
+                                </span>
+                                <span class="dstudio-tag-new">48 kHz Stereo</span>
+                            </div>
                         </div>
                         <div style="margin-bottom:12px;">
-                            <label class="dstudio-label">PILIH KARAKTER SUARA (TERMASUK SUARA KLONING)</label>
+                            <label class="dstudio-label">PILIH KARAKTER SUARA (ELEVENLABS PRO / KLONING / GRATIS)</label>
                             <select id="voiceOnlySelect" class="dstudio-select" style="width:100%;">
                                 <optgroup id="voiceCloneOptgroup" label="🧬 Suara Kloning Saya" <?= empty($voiceClones) ? 'style="display:none;"' : '' ?>>
                                     <?php foreach (($voiceClones ?? []) as $vc): ?>
-                                        <option value="clone:<?= (int) $vc['id'] ?>">🧬 [Kloning] <?= Helpers::e((string) $vc['name']) ?> (<?= ($vc['gender'] ?? 'female') === 'male' ? 'Laki-laki' : 'Perempuan' ?>)</option>
+                                        <option value="clone:<?= (int) $vc['id'] ?>">🧬 [Kloning<?= ! empty($vc['elevenlabs_voice_id']) ? ' ElevenLabs' : '' ?>] <?= Helpers::e((string) $vc['name']) ?> (<?= ($vc['gender'] ?? 'female') === 'male' ? 'Laki-laki' : 'Perempuan' ?>)</option>
                                     <?php endforeach; ?>
                                 </optgroup>
-                                <optgroup label="🎙️ Presenter Bawaan Indonesia">
+                                <optgroup label="✨ ElevenLabs Audio Pro (Ultra-Realistis)">
+                                    <?php foreach (($elevenVoices ?? []) as $ev): ?>
+                                        <option value="<?= Helpers::e($ev['id']) ?>">✨ <?= Helpers::e($ev['name'] . ' (' . $ev['gender'] . ' • ' . $ev['role'] . ')') ?></option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                                <optgroup label="🎙️ Presenter Bawaan Indonesia (Gratis)">
                                     <?php foreach ($voices as $v): ?>
                                         <option value="<?= Helpers::e($v['id']) ?>"><?= Helpers::e($v['name'] . ' (' . $v['gender'] . ' • ' . $v['role'] . ')') ?></option>
                                     <?php endforeach; ?>
                                 </optgroup>
                             </select>
                         </div>
+
+                        <details class="dstudio-advanced" style="margin-bottom:12px;">
+                            <summary>✨ Pengaturan Khusus ElevenLabs (Model, Stabilitas &amp; Ekspresi)</summary>
+                            <div class="dstudio-adv-grid" style="margin-top:8px;">
+                                <div>
+                                    <label class="dstudio-label">MODEL ELEVENLABS</label>
+                                    <select id="elevenModelSelect" class="dstudio-select" style="width:100%;">
+                                        <option value="eleven_multilingual_v2" selected>Multilingual v2 (Terbaik Indonesia)</option>
+                                        <option value="eleven_flash_v2_5">Flash v2.5 (Super Cepat)</option>
+                                        <option value="eleven_turbo_v2_5">Turbo v2.5 (Cepat &amp; Tajam)</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="dstudio-label">STABILITAS SUARA (<span id="elStabVal">0.55</span>)</label>
+                                    <input type="range" id="elevenStability" min="0.1" max="1.0" step="0.05" value="0.55" style="width:100%;">
+                                </div>
+                                <div>
+                                    <label class="dstudio-label">KEMIRIPAN TIMBRE (<span id="elSimVal">0.80</span>)</label>
+                                    <input type="range" id="elevenSimilarity" min="0.1" max="1.0" step="0.05" value="0.80" style="width:100%;">
+                                </div>
+                                <div>
+                                    <label class="dstudio-label">EKSPRESI GAYA (<span id="elStyleVal">0.20</span>)</label>
+                                    <input type="range" id="elevenStyle" min="0.0" max="1.0" step="0.05" value="0.20" style="width:100%;">
+                                </div>
+                            </div>
+                        </details>
                         <div style="margin-bottom:12px;">
                             <label class="dstudio-label">TEKS NARASI BERITA</label>
                             <textarea id="voiceOnlyText" rows="4" class="dstudio-input" placeholder="Tempelkan naskah berita atau narasi Anda di sini..."></textarea>

@@ -419,23 +419,43 @@
     showAlert('videoAlert', '✓ Gambar HD dari Studio Gambar sudah dipasang sebagai Foto Sumber Video AI!', 'ok');
   });
 
-  // AI Voice (Free)
+  // Live ElevenLabs slider value labels
+  document.getElementById('elevenStability')?.addEventListener('input', (e) => {
+    const el = document.getElementById('elStabVal');
+    if (el) el.textContent = Number(e.target.value).toFixed(2);
+  });
+  document.getElementById('elevenSimilarity')?.addEventListener('input', (e) => {
+    const el = document.getElementById('elSimVal');
+    if (el) el.textContent = Number(e.target.value).toFixed(2);
+  });
+  document.getElementById('elevenStyle')?.addEventListener('input', (e) => {
+    const el = document.getElementById('elStyleVal');
+    if (el) el.textContent = Number(e.target.value).toFixed(2);
+  });
+
+  // AI Voice (ElevenLabs Pro + Voice Cloning + Free Indonesian Studio)
   document.getElementById('generateVoiceBtn')?.addEventListener('click', async () => {
     const btn = document.getElementById('generateVoiceBtn');
     const text = (document.getElementById('voiceOnlyText')?.value || '').trim();
+    const voiceId = document.getElementById('voiceOnlySelect')?.value || 'nadya_news';
     if (!text) {
       showAlert('voiceAlert', 'Tulis teks narasi terlebih dahulu.', 'err');
       return;
     }
     btn.disabled = true;
-    showAlert('voiceAlert', '⏳ Membuat audio narasi Bahasa Indonesia...', 'info');
+    const isEleven = voiceId.startsWith('eleven:');
+    showAlert('voiceAlert', isEleven ? '⏳ Membuat audio ultra-realistis via ElevenLabs...' : '⏳ Membuat audio narasi Bahasa Indonesia...', 'info');
     try {
       const res = await fetch('/api/ai/voice', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
         body: JSON.stringify({
           text: text,
-          voice_id: document.getElementById('voiceOnlySelect')?.value || 'nadya_news',
+          voice_id: voiceId,
+          eleven_model_id: document.getElementById('elevenModelSelect')?.value || 'eleven_multilingual_v2',
+          eleven_stability: Number(document.getElementById('elevenStability')?.value || 0.55),
+          eleven_similarity: Number(document.getElementById('elevenSimilarity')?.value || 0.80),
+          eleven_style: Number(document.getElementById('elevenStyle')?.value || 0.20),
         }),
       });
       const d = await res.json();
@@ -451,7 +471,9 @@
           dl.classList.remove('hidden');
           audio.play().catch(() => {});
         }
-        showAlert('voiceAlert', '✓ Audio narasi MP3 siap diputar dan diunduh (Gratis)!', 'ok');
+        showAlert('voiceAlert', d.provider === 'elevenlabs'
+          ? '✓ Audio ElevenLabs Pro selesai! Siap diputar & diunduh (MP3).'
+          : '✓ Audio narasi MP3 siap diputar dan diunduh!', 'ok');
       }
     } catch (e) {
       showAlert('voiceAlert', 'Kesalahan koneksi.', 'err');

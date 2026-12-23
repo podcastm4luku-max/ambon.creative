@@ -161,8 +161,11 @@ class Database
             name VARCHAR(120) NOT NULL,
             gender VARCHAR(20) NOT NULL DEFAULT 'female',
             sample_url TEXT NOT NULL,
+            elevenlabs_voice_id VARCHAR(120) NULL,
             created_at VARCHAR(32) NOT NULL
         )");
+
+        self::ensureVoiceCloneColumns($pdo, $driver);
 
         self::seedDefaults($pdo);
     }
@@ -199,6 +202,28 @@ class Database
         }
     }
 
+    private static function ensureVoiceCloneColumns(PDO $pdo, string $driver): void
+    {
+        $existing = [];
+        if ($driver === 'mysql') {
+            foreach ($pdo->query('SHOW COLUMNS FROM voice_clones')->fetchAll() as $col) {
+                if (isset($col['Field'])) {
+                    $existing[strtolower((string) $col['Field'])] = true;
+                }
+            }
+        } else {
+            foreach ($pdo->query('PRAGMA table_info(voice_clones)')->fetchAll() as $col) {
+                if (isset($col['name'])) {
+                    $existing[strtolower((string) $col['name'])] = true;
+                }
+            }
+        }
+
+        if (! isset($existing['elevenlabs_voice_id'])) {
+            $pdo->exec('ALTER TABLE voice_clones ADD COLUMN elevenlabs_voice_id VARCHAR(120) NULL');
+        }
+    }
+
     private static function seedDefaults(PDO $pdo): void
     {
         $now = gmdate('Y-m-d H:i:s');
@@ -213,6 +238,9 @@ class Database
             'aiport_api_key' => (string) env('AIPORT_API_KEY', ''),
             'aiport_base_url' => (string) env('AIPORT_BASE_URL', 'https://aiport.id'),
             'replicate_api_key' => (string) env('REPLICATE_API_KEY', ''),
+            'elevenlabs_api_key' => (string) env('ELEVENLABS_API_KEY', ''),
+            'elevenlabs_model_id' => (string) env('ELEVENLABS_MODEL_ID', 'eleven_multilingual_v2'),
+            'elevenlabs_default_voice_id' => (string) env('ELEVENLABS_DEFAULT_VOICE_ID', ''),
             'ffmpeg_path' => (string) env('FFMPEG_PATH', 'ffmpeg'),
             'local_api_key' => '',
             'local_render_cost_idr' => '0',

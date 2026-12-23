@@ -23,21 +23,35 @@ class MultiProviderAiService
             return ['ok' => false, 'message' => 'Prompt atau naskah wajib diisi.'];
         }
 
-        // Resolve user's Cloned Voice (voice_id = "clone:<id>") for any video engine
+        // Resolve ElevenLabs or Cloned Voice for any video engine (including Self-Hosted Lip-Sync!)
         $voiceIdRaw = trim((string) ($input['voice_id'] ?? 'nadya_news'));
-        if (str_starts_with($voiceIdRaw, 'clone:')) {
+        if (str_starts_with($voiceIdRaw, 'eleven:') && empty($input['audio_source_url'])) {
+            $elRes = ElevenLabsService::synthesizeToFile($prompt, $voiceIdRaw);
+            if (! ($elRes['ok'] ?? false) || empty($elRes['audio_url'])) {
+                return ['ok' => false, 'message' => (string) ($elRes['message'] ?? 'Gagal membuat suara ElevenLabs.')];
+            }
+            $input['audio_source_url'] = (string) $elRes['audio_url'];
+        } elseif (str_starts_with($voiceIdRaw, 'clone:')) {
             $cloneId = (int) substr($voiceIdRaw, 6);
             $clone = VoiceTtsService::findClone($cloneId, $userId, false);
             if ($clone) {
-                $gender = ($clone['gender'] ?? 'female') === 'male' ? 'male' : 'female';
-                $input['voice_clone_source'] = (string) $clone['sample_url'];
-                $input['voice_clone_gender'] = $gender;
-                $input['voice_id'] = $gender === 'male' ? 'rendy_anchor' : 'nadya_news';
-                // For cloud/local engines that expect an audio_source_url, pre-generate cloned narration MP3
-                if ($engine['provider'] !== 'selfhosted' && empty($input['audio_source_url'])) {
-                    $clonedAudio = VoiceTtsService::synthesizeToFile($prompt, $voiceIdRaw, $userId);
-                    if ($clonedAudio) {
-                        $input['audio_source_url'] = $clonedAudio;
+                $elVid = trim((string) ($clone['elevenlabs_voice_id'] ?? ''));
+                if ($elVid !== '' && ElevenLabsService::isConfigured() && empty($input['audio_source_url'])) {
+                    $elRes = ElevenLabsService::synthesizeToFile($prompt, 'eleven:' . $elVid);
+                    if (($elRes['ok'] ?? false) && ! empty($elRes['audio_url'])) {
+                        $input['audio_source_url'] = (string) $elRes['audio_url'];
+                    }
+                }
+                if (empty($input['audio_source_url'])) {
+                    $gender = ($clone['gender'] ?? 'female') === 'male' ? 'male' : 'female';
+                    $input['voice_clone_source'] = (string) $clone['sample_url'];
+                    $input['voice_clone_gender'] = $gender;
+                    $input['voice_id'] = $gender === 'male' ? 'rendy_anchor' : 'nadya_news';
+                    if ($engine['provider'] !== 'selfhosted') {
+                        $clonedAudio = VoiceTtsService::synthesizeToFile($prompt, $voiceIdRaw, $userId);
+                        if ($clonedAudio) {
+                            $input['audio_source_url'] = $clonedAudio;
+                        }
                     }
                 }
             }

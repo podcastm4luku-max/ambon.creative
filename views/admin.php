@@ -396,6 +396,41 @@ use AmbonAI\Helpers;
 
         <hr style="border:0;border-top:1px solid var(--border);margin:18px 0;">
 
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <h3 style="margin:0;font-size:15.5px;">✨ ElevenLabs Audio AI (Khusus Suara Ultra-Realistis &amp; Instant Voice Cloning)</h3>
+            <span class="badge <?= ! empty($elevenConfigured) ? 'badge-green' : 'badge-amber' ?>">
+                <?= ! empty($elevenConfigured) ? '✓ ElevenLabs Aktif' : '⚠ Belum Diisi — Isi API Key ElevenLabs' ?>
+            </span>
+        </div>
+
+        <div class="grid grid-3" style="margin-bottom:14px;">
+            <div>
+                <label class="field-label">API Key ElevenLabs (xi-api-key)</label>
+                <input type="password" name="elevenlabs_api_key" value="<?= Helpers::e($settings['elevenlabs_api_key'] ?? '') ?>" placeholder="sk_...">
+                <div style="font-size:11px;color:var(--muted);margin-top:4px;">
+                    Ambil di <strong>elevenlabs.io → Profile → API Keys</strong>. Otomatis mengaktifkan suara Pro &amp; Instant Voice Clone!
+                </div>
+            </div>
+            <div>
+                <label class="field-label">Model Audio ElevenLabs</label>
+                <?php $elMod = $settings['elevenlabs_model_id'] ?? 'eleven_multilingual_v2'; ?>
+                <select name="elevenlabs_model_id">
+                    <option value="eleven_multilingual_v2" <?= $elMod === 'eleven_multilingual_v2' ? 'selected' : '' ?>>Eleven Multilingual v2 (Terbaik Bahasa Indonesia)</option>
+                    <option value="eleven_flash_v2_5" <?= $elMod === 'eleven_flash_v2_5' ? 'selected' : '' ?>>Eleven Flash v2.5 (Sangat Cepat &amp; Hemat Kredit)</option>
+                    <option value="eleven_turbo_v2_5" <?= $elMod === 'eleven_turbo_v2_5' ? 'selected' : '' ?>>Eleven Turbo v2.5 (Cepat + Kualitas Tinggi)</option>
+                </select>
+            </div>
+            <div>
+                <label class="field-label">Default Voice ID ElevenLabs (Opsional)</label>
+                <input type="text" name="elevenlabs_default_voice_id" value="<?= Helpers::e($settings['elevenlabs_default_voice_id'] ?? '') ?>" placeholder="mis: 21m00Tcm4TlvDq8ikWAM atau ID suara Anda">
+                <div style="font-size:11px;color:var(--muted);margin-top:4px;">
+                    Kosongkan untuk pakai daftar suara bawaan &amp; suara akun ElevenLabs Anda otomatis.
+                </div>
+            </div>
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:18px 0;">
+
         <?php
         $shOk = ! empty($selfHostedHealth['ok']);
         $shGpu = (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'Offline');

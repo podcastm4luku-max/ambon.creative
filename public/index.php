@@ -14,6 +14,7 @@ require_once dirname(__DIR__) . '/app/bootstrap.php';
 
 use AmbonAI\Database;
 use AmbonAI\Helpers;
+use AmbonAI\Services\ElevenLabsService;
 use AmbonAI\Services\FfmpegService;
 use AmbonAI\Services\GoogleAuthService;
 use AmbonAI\Services\LocalStudioApiService;
@@ -315,6 +316,8 @@ if ($method === 'GET' && $uriPath === '/studio') {
         'imageEngines' => ModelCatalog::imageEngines(),
         'tenTools' => ModelCatalog::tenTools(),
         'voices' => VoiceTtsService::catalog(),
+        'elevenVoices' => ElevenLabsService::allVoices(),
+        'elevenConfigured' => ElevenLabsService::isConfigured(),
         'voiceClones' => VoiceTtsService::userClones((int) $user['id']),
         'generations' => $generations,
         'ffmpegReady' => FfmpegService::isAvailable(),
@@ -353,18 +356,32 @@ if ($method === 'POST' && $uriPath === '/api/ai/voice') {
         Helpers::json(['ok' => false, 'message' => 'Token CSRF tidak valid.'], 419);
     }
     $in = Helpers::jsonInput();
-    $audioUrl = VoiceTtsService::synthesizeToFile(
-        (string) ($in['text'] ?? ''),
-        (string) ($in['voice_id'] ?? 'nadya_news'),
-        (int) $user['id']
-    );
+    $voiceId = (string) ($in['voice_id'] ?? 'nadya_news');
+    $text = (string) ($in['text'] ?? '');
+
+    if (str_starts_with($voiceId, 'eleven:')) {
+        $elRes = ElevenLabsService::synthesizeToFile(
+            $text,
+            $voiceId,
+            ! empty($in['eleven_model_id']) ? (string) $in['eleven_model_id'] : null,
+            isset($in['eleven_stability']) ? (float) $in['eleven_stability'] : 0.55,
+            isset($in['eleven_similarity']) ? (float) $in['eleven_similarity'] : 0.80,
+            isset($in['eleven_style']) ? (float) $in['eleven_style'] : 0.20
+        );
+        if (! ($elRes['ok'] ?? false)) {
+            Helpers::json(['ok' => false, 'message' => (string) ($elRes['message'] ?? 'ElevenLabs gagal membuat audio.')], 422);
+        }
+        Helpers::json(['ok' => true, 'audio_url' => $elRes['audio_url'], 'provider' => 'elevenlabs']);
+    }
+
+    $audioUrl = VoiceTtsService::synthesizeToFile($text, $voiceId, (int) $user['id']);
     if (! $audioUrl) {
         Helpers::json(['ok' => false, 'message' => 'Gagal membuat audio narasi.'], 500);
     }
-    Helpers::json(['ok' => true, 'audio_url' => $audioUrl]);
+    Helpers::json(['ok' => true, 'audio_url' => $audioUrl, 'provider' => 'studio']);
 }
 
-// Voice Cloning CRUD (upload 5-30s voice sample for video & audio studio)
+// Voice Cloning CRUD (upload 5-30s voice sample for video & audio studio + optional ElevenLabs Instant Clone)
 if ($method === 'POST' && $uriPath === '/api/voice-clones') {
     if (! $user) {
         Helpers::json(['ok' => false, 'message' => 'Silakan masuk terlebih dahulu.'], 401);
@@ -389,13 +406,23 @@ if ($method === 'POST' && $uriPath === '/api/voice-clones') {
         @mkdir($dir, 0755, true);
     }
     $fname = 'vc-' . date('Ymd-His') . '-' . Helpers::randomHex(4) . '.' . $ext;
-    move_uploaded_file($_FILES['audio']['tmp_name'], $dir . DIRECTORY_SEPARATOR . $fname);
+    $absPath = $dir . DIRECTORY_SEPARATOR . $fname;
+    move_uploaded_file($_FILES['audio']['tmp_name'], $absPath);
     $relUrl = '/uploads/media/' . $fname;
+
+    // If ElevenLabs API Key is configured, automatically create an Instant Voice Clone too!
+    $elVoiceId = null;
+    if (ElevenLabsService::isConfigured()) {
+        $elClone = ElevenLabsService::instantVoiceClone($name, $absPath);
+        if (($elClone['ok'] ?? false) && ! empty($elClone['voice_id'])) {
+            $elVoiceId = (string) $elClone['voice_id'];
+        }
+    }
 
     $pdo = Database::pdo();
     $now = gmdate('Y-m-d H:i:s');
-    $pdo->prepare('INSERT INTO voice_clones (user_id, name, gender, sample_url, created_at) VALUES (?, ?, ?, ?, ?)')
-        ->execute([(int) $user['id'], mb_substr($name, 0, 100), $gender, $relUrl, $now]);
+    $pdo->prepare('INSERT INTO voice_clones (user_id, name, gender, sample_url, elevenlabs_voice_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        ->execute([(int) $user['id'], mb_substr($name, 0, 100), $gender, $relUrl, $elVoiceId, $now]);
     $newId = (int) $pdo->lastInsertId();
 
     Helpers::json([
@@ -405,6 +432,7 @@ if ($method === 'POST' && $uriPath === '/api/voice-clones') {
             'name' => mb_substr($name, 0, 100),
             'gender' => $gender,
             'sample_url' => $relUrl,
+            'elevenlabs_cloned' => $elVoiceId !== null,
         ],
     ]);
 }
@@ -420,6 +448,9 @@ if ($method === 'POST' && preg_match('#^/api/voice-clones/(\d+)/delete$#', $uriP
     $clone = VoiceTtsService::findClone($cid, (int) $user['id'], ($user['role'] ?? '') === 'admin');
     if (! $clone) {
         Helpers::json(['ok' => false, 'message' => 'Profil suara tidak ditemukan.'], 404);
+    }
+    if (! empty($clone['elevenlabs_voice_id'])) {
+        ElevenLabsService::deleteVoice((string) $clone['elevenlabs_voice_id']);
     }
     $sampleRel = (string) ($clone['sample_url'] ?? '');
     if (str_starts_with($sampleRel, '/uploads/')) {
@@ -739,6 +770,7 @@ if (str_starts_with($uriPath, '/admin')) {
         $fields = [
             'brand_name', 'profit_margin_pct', 'welcome_bonus_idr',
             'fal_api_key', 'aiport_api_key', 'ffmpeg_path', 'local_render_cost_idr',
+            'elevenlabs_api_key', 'elevenlabs_model_id', 'elevenlabs_default_voice_id',
             'self_hosted_api_url', 'self_hosted_api_key', 'self_hosted_cost_idr',
             'google_client_id', 'google_client_secret', 'google_redirect_uri', 'admin_google_email',
             'payment_gateway', 'manual_bank_account', 'manual_ovo_number',
@@ -813,6 +845,7 @@ if (str_starts_with($uriPath, '/admin')) {
         'selfHostedHealth' => SelfHostedAiService::health(),
         'googleConfigured' => GoogleAuthService::isConfigured(),
         'googleRedirectUri' => GoogleAuthService::redirectUri(),
+        'elevenConfigured' => ElevenLabsService::isConfigured(),
         'flash' => $flash,
         'adminError' => $adminError,
         'usingDefaultPass' => SecurityService::isUsingDefaultAdminPassword($user),
