@@ -1,0 +1,38 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Local SQLite database & logs
+storage/*.sqlite
+storage/*.sqlite-*
+storage/*.db
+storage/*.log
+
+# User-generated uploads & rendered media (keep folder structure via .gitkeep)
+public/uploads/media/*
+!public/uploads/media/.gitkeep
+public/uploads/results/*
+!public/uploads/results/.gitkeep
+public/uploads/proofs/*
+!public/uploads/proofs/.gitkeep
+public/uploads/qris/*
+!public/uploads/qris/.gitkeep
+
+# Self-Hosted Python AI Server runtime, venv, multi-GB model weights & temp outputs
+ai-server/.venv/
+ai-server/venv/
+ai-server/models/
+ai-server/workspace/
+ai-server/outputs/
+ai-server/__pycache__/
+**/__pycache__/
+*.py[cod]
+gfpgan/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.rar
+*.zip
