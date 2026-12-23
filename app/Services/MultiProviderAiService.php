@@ -114,7 +114,7 @@ class MultiProviderAiService
 
         $provider = $engine['provider'];
         if ($provider === 'selfhosted') {
-            $submit = SelfHostedAiService::submitImage($engine, $finalPrompt, $aspectRatio, $resolution);
+            $submit = SelfHostedAiService::submitImage($engine, $finalPrompt, $aspectRatio, $resolution, $input);
         } elseif ($provider === 'local') {
             $submit = LocalStudioApiService::renderImage(array_merge($input, [
                 'prompt' => $prompt,

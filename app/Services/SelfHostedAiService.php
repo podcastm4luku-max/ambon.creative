@@ -108,18 +108,29 @@ class SelfHostedAiService
         ];
     }
 
-    public static function submitImage(array $engine, string $prompt, string $aspectRatio, string $resolution): array
+    public static function submitImage(array $engine, string $prompt, string $aspectRatio, string $resolution, array $input = []): array
     {
         $baseUrl = self::baseUrl();
         if ($baseUrl === '') {
             return ['ok' => false, 'message' => 'URL Server AI Self-Hosted belum diatur di Panel Admin.'];
         }
 
+        $mode = (string) ($input['mode'] ?? 'text2img');
+        $refRaw = '';
+        if (! empty($input['reference_images']) && is_array($input['reference_images'])) {
+            $refRaw = trim((string) ($input['reference_images'][0] ?? ''));
+        } elseif (! empty($input['image_source'])) {
+            $refRaw = trim((string) $input['image_source']);
+        }
+        $imageSource = $refRaw !== '' ? self::toTransferableSource($refRaw, 'image/jpeg') : '';
+
         $res = Helpers::httpRequest('POST', $baseUrl . '/v1/image', self::authHeaders(), [
             'prompt' => $prompt,
             'aspect_ratio' => $aspectRatio,
             'resolution' => $resolution,
-        ], 30);
+            'mode' => $mode,
+            'image_source' => $imageSource,
+        ], 45);
 
         if (! $res['ok'] || ! is_array($res['json']) || empty($res['json']['job_id'])) {
             if ($res['status'] === 0) {

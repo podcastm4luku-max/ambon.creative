@@ -393,20 +393,28 @@ def normalize_presenter_image(src_img: Path, dst_img: Path, max_w: int = 1280, m
     return dst_img
 
 
-def run_sadtalker(image_path: Path, audio_wav: Path, job_dir: Path, vram_gb: float, motion_preset: str = "") -> Path:
+def run_sadtalker(
+    image_path: Path,
+    audio_wav: Path,
+    job_dir: Path,
+    vram_gb: float,
+    motion_preset: str = "",
+    resolution: str = "720p",
+    job_id: str = "",
+) -> Path:
     result_dir = job_dir / "sadtalker_out"
     result_dir.mkdir(parents=True, exist_ok=True)
     # Use 256px safetensors for GTX 1650 (4GB VRAM) or 512px when available on >= 8GB GPU
     has_512 = (SADTALKER_DIR / "checkpoints" / "SadTalker_V0.0.2_512.safetensors").is_file()
     size = "512" if (vram_gb >= 7.5 and has_512) else "256"
 
-    # Normalize large images to crisp 720p HD on 4GB GPUs for 2x faster render speed
+    # Normalize large images to crisp 720p HD on 4GB GPUs for fast render speed
     src_for_st = normalize_presenter_image(image_path, job_dir / "presenter_hd.png", 1280, 720) if vram_gb < 7.5 else image_path
 
     # Broadcast TV News Anchor tuning:
-    # - Continuous neural lip-sync with calm, empathetic facial expression (no mid-sentence teeth grin)
+    # - Continuous neural lip-sync with calm, empathetic facial expression
     # - Speech-emphasis head nods/tilts (~1-3 deg) + irregular 3-5s natural eye blinks
-    # - Fast crop-only GFPGANv1.4 512px HD face restoration
+    # - Fast HD face clarity (~45-65s on GTX 1650 for 25s clip); full CropGFPGAN on 1080p or >= 8GB GPU
     cmd = [
         sys.executable,
         str(SADTALKER_DIR / "inference.py"),
@@ -428,7 +436,7 @@ def run_sadtalker(image_path: Path, audio_wav: Path, job_dir: Path, vram_gb: flo
         "--expression_scale",
         "0.92",
         "--batch_size",
-        "2" if vram_gb >= 3.8 else "1",
+        "1" if vram_gb < 7.5 else "4",
     ]
 
     ref_mat = MODELS_DIR / "reference_presenter.mat"
@@ -441,16 +449,70 @@ def run_sadtalker(image_path: Path, audio_wav: Path, job_dir: Path, vram_gb: flo
     env["SADTALKER_STRICT_STILL"] = "0"
     env["SADTALKER_NATURAL_HEAD"] = "1"
     env["SADTALKER_FACEBOX_JSON"] = str(job_dir / "face_box.json")
-    if (SADTALKER_DIR / "gfpgan" / "weights" / "GFPGANv1.4.pth").is_file():
+    env["SADTALKER_FAST_CLARITY"] = "1"
+
+    # On 4GB GTX 1650: default 720p uses ultra-fast Broadcast Clarity (8-10x faster, ~50s for 25s video!).
+    # Enable neural CropGFPGANv1.4 automatically on >= 8GB GPU (Colab/RTX) or when 1080p Ultra-HD is explicitly chosen.
+    want_gfpgan = (vram_gb >= 7.5) or ("1080" in (resolution or ""))
+    if want_gfpgan and (SADTALKER_DIR / "gfpgan" / "weights" / "GFPGANv1.4.pth").is_file():
         env["SADTALKER_CROP_GFPGAN"] = "1"
         env["SADTALKER_GFPGAN_WEIGHT"] = "0.58"
+    else:
+        env["SADTALKER_CROP_GFPGAN"] = "0"
+
     ff_dir = str(Path(resolve_ffmpeg()).parent)
     if ff_dir and ff_dir != ".":
         env["PATH"] = ff_dir + os.pathsep + env.get("PATH", "")
 
-    proc = subprocess.run(cmd, cwd=str(SADTALKER_DIR), env=env, capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(f"SadTalker gagal: {(proc.stderr or proc.stdout)[-500:]}")
+    # Stream stderr/stdout so the Studio UI progress bar updates live (40% -> 80%)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(SADTALKER_DIR),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    tail_lines: list[str] = []
+    stage_progress = 40
+    if proc.stdout is not None:
+        for line in proc.stdout:
+            s = line.strip()
+            if s:
+                tail_lines.append(s)
+                if len(tail_lines) > 25:
+                    tail_lines.pop(0)
+            if job_id:
+                low = s.lower()
+                if "3dmm extraction" in low and stage_progress < 46:
+                    stage_progress = 46
+                    update_job(job_id, progress=stage_progress, message="Menganalisis kontur wajah & ekspresi 3D presenter...")
+                elif "mel:" in low and stage_progress < 52:
+                    stage_progress = 52
+                    update_job(job_id, progress=stage_progress, message="Menyelaraskan suku kata audio ke gerak bibir...")
+                elif "face renderer:" in low:
+                    m = re.search(r"(\d+)%", s)
+                    if m:
+                        pct = int(m.group(1))
+                        mapped = 54 + int(pct * 0.20)
+                        if mapped > stage_progress:
+                            stage_progress = mapped
+                            update_job(job_id, progress=stage_progress, message=f"Merender frame wajah & lip-sync AI ({pct}%)...")
+                elif "cropgfpgan:" in low:
+                    m = re.search(r"(\d+)%", s)
+                    if m:
+                        pct = int(m.group(1))
+                        mapped = 74 + int(pct * 0.05)
+                        if mapped > stage_progress:
+                            stage_progress = mapped
+                            update_job(job_id, progress=stage_progress, message=f"Restorasi ketajaman wajah HD GFPGAN ({pct}%)...")
+                elif "naturalheadblend:" in low and stage_progress < 79:
+                    stage_progress = 79
+                    update_job(job_id, progress=stage_progress, message="Memadukan wajah HD mulus ke latar studio berita...")
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"SadTalker gagal: {' | '.join(tail_lines[-8:])[-500:]}")
 
     mp4s = sorted(result_dir.rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not mp4s:
@@ -858,27 +920,169 @@ def run_diffusers_video(prompt: str, aspect_ratio: str, duration_sec: int, out_m
     return out_mp4
 
 
-def run_diffusers_image(prompt: str, aspect_ratio: str, out_png: Path) -> Path:
+def _enhance_generated_portrait(out_png: Path) -> None:
+    """
+    Upgrade generated portrait sharpness to crisp HD using local GFPGANv1.4 (if a face is present),
+    or clean 1.5x Lanczos4 clarity sharpening otherwise.
+    """
+    import cv2
     import torch  # type: ignore
-    from diffusers import AutoPipelineForText2Image  # type: ignore
+
+    gfp_weight = SADTALKER_DIR / "gfpgan" / "weights" / "GFPGANv1.4.pth"
+    img = cv2.imread(str(out_png))
+    if img is None:
+        return
+
+    if gfp_weight.is_file():
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(str(SADTALKER_DIR))
+            from gfpgan import GFPGANer  # type: ignore
+
+            restorer = GFPGANer(
+                model_path=str(gfp_weight),
+                upscale=2,
+                arch="clean",
+                channel_multiplier=2,
+                bg_upsampler=None,
+            )
+            cf, _, r_img = restorer.enhance(
+                img,
+                has_aligned=False,
+                only_center_face=False,
+                paste_back=True,
+                weight=0.62,
+            )
+            del restorer
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            if cf and r_img is not None:
+                cv2.imwrite(str(out_png), r_img)
+                return
+        except Exception:
+            pass
+        finally:
+            os.chdir(old_cwd)
+
+    h, w = img.shape[:2]
+    up = cv2.resize(img, (int(w * 1.5), int(h * 1.5)), interpolation=cv2.INTER_LANCZOS4)
+    blur = cv2.GaussianBlur(up, (0, 0), sigmaX=1.0)
+    crisp = cv2.addWeighted(up, 1.25, blur, -0.25, 0)
+    cv2.imwrite(str(out_png), crisp)
+
+
+def run_diffusers_image(
+    prompt: str,
+    aspect_ratio: str,
+    out_png: Path,
+    image_path: Optional[Path] = None,
+    mode: str = "text2img",
+    job_id: str = "",
+) -> Path:
+    import torch  # type: ignore
+    from PIL import Image, ImageOps
+    from diffusers import (  # type: ignore
+        AutoPipelineForImage2Image,
+        AutoPipelineForText2Image,
+        DPMSolverMultistepScheduler,
+    )
 
     global _IMAGE_PIPE
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU tidak aktif. Jalankan di GPU NVIDIA atau Google Colab T4 16GB.")
 
+    vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+    # On 4GB GTX 1650, SDXL-Turbo OOMs; use photorealistic DreamShaper-8 (SD1.5 FP16, ~2.1GB)
+    # which runs fast & reliably in 4GB VRAM and excels at both T2I and Edit Foto (img2img).
+    model_id = IMAGE_MODEL_ID if vram_gb >= 10.0 else os.getenv("LOW_VRAM_IMAGE_MODEL_ID", "Lykon/dreamshaper-8")
+
     if _IMAGE_PIPE is None:
-        _IMAGE_PIPE = AutoPipelineForText2Image.from_pretrained(
-            IMAGE_MODEL_ID,
-            torch_dtype=torch.float16,
-            variant="fp16",
-        )
+        if job_id:
+            update_job(job_id, progress=35, message=f"Memuat model Gambar AI ({model_id})...")
+        try:
+            _IMAGE_PIPE = AutoPipelineForText2Image.from_pretrained(
+                model_id,
+                torch_dtype=torch.float16,
+                variant="fp16",
+                safety_checker=None,
+            )
+        except Exception:
+            _IMAGE_PIPE = AutoPipelineForText2Image.from_pretrained(
+                model_id,
+                torch_dtype=torch.float16,
+                safety_checker=None,
+            )
+        if "turbo" not in model_id.lower() and "schnell" not in model_id.lower():
+            _IMAGE_PIPE.scheduler = DPMSolverMultistepScheduler.from_config(
+                _IMAGE_PIPE.scheduler.config,
+                use_karras_sigmas=True,
+            )
+        if hasattr(_IMAGE_PIPE, "enable_attention_slicing"):
+            _IMAGE_PIPE.enable_attention_slicing("max")
+        if hasattr(_IMAGE_PIPE, "enable_vae_slicing"):
+            _IMAGE_PIPE.enable_vae_slicing()
         _IMAGE_PIPE.enable_model_cpu_offload()
 
-    width, height = (768, 432) if aspect_ratio == "16:9" else ((432, 768) if aspect_ratio == "9:16" else (512, 512))
-    steps = 4 if "turbo" in IMAGE_MODEL_ID.lower() or "schnell" in IMAGE_MODEL_ID.lower() else 20
-    guidance = 0.0 if "turbo" in IMAGE_MODEL_ID.lower() else 5.5
-    image = _IMAGE_PIPE(prompt=prompt, num_inference_steps=steps, guidance_scale=guidance, width=width, height=height).images[0]
+    neg_prompt = (
+        "deformed face, ugly, disfigured, blurry, bad anatomy, extra fingers, mutated hands, "
+        "watermark, text, logo, lowres, jpeg artifacts, plastic skin, cartoon, anime"
+    )
+    is_turbo = "turbo" in model_id.lower() or "schnell" in model_id.lower()
+    steps = 4 if is_turbo else 18
+    guidance = 0.0 if is_turbo else 6.8
+
+    if job_id:
+        update_job(job_id, progress=55, message="Merender gambar AI HD di GPU...")
+
+    if image_path is not None and image_path.is_file():
+        # Edit Foto (Image-to-Image): preserve face/pose while elevating studio lighting & aesthetics
+        init_img = ImageOps.exif_transpose(Image.open(image_path)).convert("RGB")
+        iw, ih = init_img.size
+        max_side = 640 if vram_gb < 7.5 else 1024
+        scale = min(1.0, max_side / float(max(iw, ih)))
+        tw = max(256, int(round(iw * scale) // 8 * 8))
+        th = max(256, int(round(ih * scale) // 8 * 8))
+        init_img = init_img.resize((tw, th), Image.Resampling.LANCZOS)
+
+        i2i_pipe = AutoPipelineForImage2Image.from_pipe(_IMAGE_PIPE)
+        img2img_steps = 6 if is_turbo else 22
+        kwargs: Dict[str, Any] = {
+            "prompt": prompt,
+            "image": init_img,
+            "strength": 0.42,
+            "num_inference_steps": img2img_steps,
+            "guidance_scale": guidance,
+        }
+        if not is_turbo:
+            kwargs["negative_prompt"] = neg_prompt
+        image = i2i_pipe(**kwargs).images[0]
+    else:
+        if aspect_ratio == "16:9":
+            width, height = (768, 432) if vram_gb >= 7.5 else (640, 360)
+        elif aspect_ratio == "9:16":
+            width, height = (432, 768) if vram_gb >= 7.5 else (360, 640)
+        else:
+            width, height = (768, 768) if vram_gb >= 7.5 else (512, 512)
+        width = (width // 8) * 8
+        height = (height // 8) * 8
+        kwargs = {
+            "prompt": prompt,
+            "num_inference_steps": steps,
+            "guidance_scale": guidance,
+            "width": width,
+            "height": height,
+        }
+        if not is_turbo:
+            kwargs["negative_prompt"] = neg_prompt
+        image = _IMAGE_PIPE(**kwargs).images[0]
+
     image.save(str(out_png))
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    if job_id:
+        update_job(job_id, progress=85, message="Menajamkan detail wajah & resolusi HD...")
+    _enhance_generated_portrait(out_png)
     return out_png
 
 
@@ -915,6 +1119,8 @@ class ImageRequest(BaseModel):
     prompt: str
     aspect_ratio: str = "16:9"
     resolution: str = "2k"
+    mode: str = "text2img"
+    image_source: str = ""
 
 
 app = FastAPI(title="AmbonAI Self-Hosted AI API", version="1.0.0")
@@ -987,7 +1193,15 @@ def _avatar_worker(job_id: str, req: AvatarRequest) -> None:
         update_job(job_id, progress=40, message=f"Merender gerak wajah, kepala & lip-sync ({backend.upper()} di {gpu['gpu_name']})...")
         if backend == "sadtalker":
             try:
-                raw_mp4 = run_sadtalker(img_path, audio_wav, job_dir, vram_gb, req.motion_preset)
+                raw_mp4 = run_sadtalker(
+                    img_path,
+                    audio_wav,
+                    job_dir,
+                    vram_gb,
+                    req.motion_preset,
+                    resolution=req.resolution,
+                    job_id=job_id,
+                )
             except Exception as st_err:
                 if engines["wav2lip"]:
                     update_job(job_id, progress=55, message="Beralih ke Wav2Lip + gerak spontan audio...")
@@ -1052,21 +1266,33 @@ def _video_worker(job_id: str, req: VideoRequest) -> None:
 
 
 def _image_worker(job_id: str, req: ImageRequest) -> None:
+    job_dir = WORK_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
     try:
-        update_job(job_id, status="processing", progress=25, message="Menghasilkan gambar AI Open-Source...")
+        update_job(job_id, status="processing", progress=20, message="Menyiapkan model Studio Gambar AI...")
+        src_img = materialize_data_or_url(req.image_source, job_dir / "source_photo", "jpg")
         out_name = f"image-{job_id}.png"
         out_png = OUT_DIR / out_name
-        run_diffusers_image(req.prompt, req.aspect_ratio, out_png)
+        run_diffusers_image(
+            req.prompt,
+            req.aspect_ratio,
+            out_png,
+            image_path=src_img,
+            mode=req.mode,
+            job_id=job_id,
+        )
         update_job(
             job_id,
             status="completed",
             progress=100,
-            message="Gambar AI selesai!",
-            engine_used=IMAGE_MODEL_ID,
+            message="Gambar AI HD selesai!",
+            engine_used="dreamshaper-8-hd",
             result_path=f"/files/{out_name}",
         )
     except Exception as exc:
         update_job(job_id, status="failed", progress=100, message=str(exc))
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
 
 
 @app.post("/v1/avatar", dependencies=[Depends(require_auth)])

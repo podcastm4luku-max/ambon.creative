@@ -22,6 +22,7 @@ public/uploads/qris/*
 # Self-Hosted Python AI Server runtime, venv, multi-GB model weights & temp outputs
 ai-server/.venv/
 ai-server/venv/
+ai-server/bin/
 ai-server/models/
 ai-server/workspace/
 ai-server/outputs/
