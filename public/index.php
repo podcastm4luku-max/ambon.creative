@@ -20,11 +20,30 @@ use AmbonAI\Services\LocalStudioApiService;
 use AmbonAI\Services\ModelCatalog;
 use AmbonAI\Services\MultiProviderAiService;
 use AmbonAI\Services\PaymentService;
+use AmbonAI\Services\SecurityService;
 use AmbonAI\Services\SelfHostedAiService;
 use AmbonAI\Services\VoiceTtsService;
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $uriPath = rtrim((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), '/') ?: '/';
+
+// =========================================================================
+// PERIMETER SECURITY: IP BLOCKLIST & INTRUSION PROBE DETECTION
+// =========================================================================
+if ($blockedRow = SecurityService::isIpBlocked()) {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo '403 Forbidden — Akses IP Anda diblokir oleh sistem keamanan Ambon Creative.';
+    exit;
+}
+
+if (SecurityService::detectSuspiciousRequest($uriPath)) {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo '403 Forbidden — Permintaan mencurigakan ditolak dan dicatat oleh sistem keamanan.';
+    exit;
+}
+
 $user = Helpers::currentUser();
 $settings = Helpers::allSettings();
 
@@ -88,6 +107,7 @@ if ($method === 'GET' && $uriPath === '/api/v1/health') {
 
 if ($method === 'POST' && $uriPath === '/api/v1/render-video') {
     if (! LocalStudioApiService::verifyRequestApiKey()) {
+        SecurityService::logAndAlert('invalid_api_key', 'medium', '/api/v1/render-video', 'Percobaan akses REST API video dengan API Key tidak valid.', null, false);
         Helpers::json(['ok' => false, 'message' => 'Unauthorized: Header Authorization: Bearer <LOCAL_API_KEY> atau X-API-Key tidak valid.'], 401);
     }
     $res = LocalStudioApiService::renderVideo(Helpers::jsonInput());
@@ -171,24 +191,40 @@ if ($uriPath === '/login') {
         } else {
             $identity = trim((string) ($_POST['email'] ?? ''));
             $pass = (string) ($_POST['password'] ?? '');
-            if ($identity === '' || $pass === '') {
+            $rate = SecurityService::checkLoginRateLimit($identity);
+            if (! ($rate['allowed'] ?? true)) {
+                http_response_code(429);
+                $error = (string) ($rate['message'] ?? 'Terlalu banyak percobaan login.');
+            } elseif ($identity === '' || $pass === '') {
                 $error = 'Isi email/nama dan password Anda.';
             } else {
                 $stmt = Database::pdo()->prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(name) = LOWER(?)');
                 $stmt->execute([$identity, $identity]);
+                $candidates = $stmt->fetchAll();
                 $found = null;
-                foreach ($stmt->fetchAll() as $candidate) {
+                $targetsAdmin = false;
+                foreach ($candidates as $candidate) {
+                    if (($candidate['role'] ?? '') === 'admin') {
+                        $targetsAdmin = true;
+                    }
                     if (password_verify($pass, (string) $candidate['password_hash'])) {
                         $found = $candidate;
                         break;
                     }
                 }
                 if ($found) {
-                    session_regenerate_id(true);
-                    $_SESSION['ambonai_user_id'] = (int) $found['id'];
+                    Helpers::establishSession($found);
+                    SecurityService::recordSuccessfulLogin($found, 'password');
                     redirectTo(($found['role'] ?? '') === 'admin' ? '/admin' : '/studio');
                 }
-                $error = 'Nama/email atau password salah.';
+                if (str_contains(strtolower($identity), 'admin')) {
+                    $targetsAdmin = true;
+                }
+                SecurityService::recordFailedLogin($identity, $targetsAdmin);
+                $rem = max(0, (int) ($rate['remaining'] ?? 1) - 1);
+                $error = $rem > 0
+                    ? "Nama/email atau password salah. Sisa percobaan: {$rem}x sebelum IP dikunci otomatis."
+                    : 'Nama/email atau password salah. Percobaan berikutnya akan mengunci IP Anda.';
             }
         }
     }
@@ -212,8 +248,8 @@ if ($uriPath === '/register') {
             $name = trim((string) ($_POST['name'] ?? ''));
             $email = strtolower(trim((string) ($_POST['email'] ?? '')));
             $pass = (string) ($_POST['password'] ?? '');
-            if ($name === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 6) {
-                $error = 'Isi nama, email valid, dan password minimal 6 karakter.';
+            if ($name === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8 || ! preg_match('/[A-Za-z]/', $pass) || ! preg_match('/[0-9]/', $pass)) {
+                $error = 'Isi nama, email valid, dan password kuat minimal 8 karakter (kombinasi huruf dan angka).';
             } else {
                 $pdo = Database::pdo();
                 $exists = $pdo->prepare('SELECT id FROM users WHERE email = ?');
@@ -222,10 +258,10 @@ if ($uriPath === '/register') {
                     $error = 'Email tersebut sudah terdaftar. Silakan masuk.';
                 } else {
                     $bonus = max(0, (int) Helpers::setting('welcome_bonus_idr', '5000'));
-                    $pdo->prepare('INSERT INTO users (name, email, password_hash, role, credits_idr, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-                        ->execute([$name, $email, password_hash($pass, PASSWORD_BCRYPT), 'user', $bonus, gmdate('Y-m-d H:i:s')]);
-                    session_regenerate_id(true);
-                    $_SESSION['ambonai_user_id'] = (int) $pdo->lastInsertId();
+                    $pdo->prepare('INSERT INTO users (name, email, password_hash, role, credits_idr, session_version, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
+                        ->execute([$name, $email, SecurityService::hashPassword($pass), 'user', $bonus, gmdate('Y-m-d H:i:s')]);
+                    $newId = (int) $pdo->lastInsertId();
+                    Helpers::establishSession(['id' => $newId, 'email' => $email, 'role' => 'user', 'session_version' => 1]);
                     redirectTo('/studio');
                 }
             }
@@ -243,15 +279,17 @@ if ($uriPath === '/admin/login') {
 }
 
 if ($method === 'POST' && $uriPath === '/logout') {
-    $_SESSION = [];
-    session_destroy();
+    if (Helpers::verifyCsrf()) {
+        $_SESSION = [];
+        session_destroy();
+    }
     redirectTo('/');
 }
 
 // =========================================================================
 // PUBLIC LANDING PAGE
 // =========================================================================
-if ($method === 'GET' && $uriPath === '/') {
+if (in_array($method, ['GET', 'HEAD'], true) && $uriPath === '/') {
     $packages = Database::pdo()->query('SELECT * FROM packages WHERE is_active = 1 ORDER BY sort_order ASC')->fetchAll();
     renderPage('home', 'Beranda', 'home', [
         'videoEngines' => ModelCatalog::videoEngines(),
@@ -423,9 +461,141 @@ if ($method === 'POST' && $uriPath === '/topup/proof') {
 // =========================================================================
 if (str_starts_with($uriPath, '/admin')) {
     if (! $user || ($user['role'] ?? '') !== 'admin') {
+        SecurityService::recordUnauthorizedAdminAccess($user, $uriPath);
         redirectTo('/login');
     }
     $pdo = Database::pdo();
+
+    if ($method === 'POST' && $uriPath === '/admin/security/password' && Helpers::verifyCsrf()) {
+        $currentPass = (string) ($_POST['current_password'] ?? '');
+        $newEmail = strtolower(trim((string) ($_POST['new_email'] ?? $user['email'])));
+        $newPass = (string) ($_POST['new_password'] ?? '');
+        $confirmPass = (string) ($_POST['confirm_password'] ?? '');
+
+        $pStmt = $pdo->prepare('SELECT password_hash, session_version FROM users WHERE id = ?');
+        $pStmt->execute([(int) $user['id']]);
+        $row = $pStmt->fetch();
+
+        if (! $row || ! password_verify($currentPass, (string) $row['password_hash'])) {
+            $_SESSION['ambonai_admin_error'] = 'Password Admin saat ini salah. Penggantian dibatalkan.';
+            redirectTo('/admin#keamanan');
+        }
+        if (! filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
+            $_SESSION['ambonai_admin_error'] = 'Format email Admin baru tidak valid.';
+            redirectTo('/admin#keamanan');
+        }
+        if ($newPass !== $confirmPass) {
+            $_SESSION['ambonai_admin_error'] = 'Konfirmasi password baru tidak cocok.';
+            redirectTo('/admin#keamanan');
+        }
+        $checkStrong = SecurityService::validateStrongPassword($newPass);
+        if (! ($checkStrong['ok'] ?? false)) {
+            $_SESSION['ambonai_admin_error'] = (string) $checkStrong['message'];
+            redirectTo('/admin#keamanan');
+        }
+
+        // Verify email uniqueness if changed
+        if ($newEmail !== strtolower((string) $user['email'])) {
+            $dup = $pdo->prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?');
+            $dup->execute([$newEmail, (int) $user['id']]);
+            if ($dup->fetch()) {
+                $_SESSION['ambonai_admin_error'] = 'Email tersebut sudah digunakan oleh akun lain.';
+                redirectTo('/admin#keamanan');
+            }
+        }
+
+        $nextVer = (int) ($row['session_version'] ?? 1) + 1;
+        $pdo->prepare('UPDATE users SET email = ?, password_hash = ?, session_version = ? WHERE id = ?')
+            ->execute([$newEmail, SecurityService::hashPassword($newPass), $nextVer, (int) $user['id']]);
+
+        $user['email'] = $newEmail;
+        $user['session_version'] = $nextVer;
+        Helpers::establishSession($user);
+        SecurityService::logAndAlert(
+            'admin_password_changed',
+            'info',
+            $newEmail,
+            'Password & sesi Admin berhasil diperbarui. Seluruh sesi perangkat lain otomatis dikeluarkan.',
+            (int) $user['id'],
+            true
+        );
+        $_SESSION['ambonai_flash'] = '✓ Password Admin berhasil diganti dengan enkripsi kuat! Semua perangkat lain otomatis keluar.';
+        redirectTo('/admin#keamanan');
+    }
+
+    if ($method === 'POST' && $uriPath === '/admin/security/logout-all' && Helpers::verifyCsrf()) {
+        $nextVer = (int) ($user['session_version'] ?? 1) + 1;
+        $pdo->prepare('UPDATE users SET session_version = ? WHERE id = ?')->execute([$nextVer, (int) $user['id']]);
+        $user['session_version'] = $nextVer;
+        Helpers::establishSession($user);
+        SecurityService::logAndAlert('admin_logout_all', 'info', (string) $user['email'], 'Admin memutus paksa seluruh sesi perangkat lain.', (int) $user['id'], false);
+        $_SESSION['ambonai_flash'] = '✓ Semua sesi Admin di perangkat lain berhasil dikeluarkan paksa!';
+        redirectTo('/admin#keamanan');
+    }
+
+    if ($method === 'POST' && $uriPath === '/admin/security/settings' && Helpers::verifyCsrf()) {
+        $secFields = [
+            'security_alert_email',
+            'security_telegram_bot_token',
+            'security_telegram_chat_id',
+            'security_webhook_url',
+            'security_max_attempts',
+            'security_lockout_minutes',
+        ];
+        foreach ($secFields as $sf) {
+            if (array_key_exists($sf, $_POST)) {
+                Helpers::setSetting($sf, trim((string) $_POST[$sf]));
+            }
+        }
+        Helpers::setSetting('security_alert_on_new_ip', ! empty($_POST['security_alert_on_new_ip']) ? '1' : '0');
+        $_SESSION['ambonai_flash'] = '✓ Pengaturan notifikasi penyusup & proteksi brute-force berhasil disimpan!';
+        redirectTo('/admin#keamanan');
+    }
+
+    if ($method === 'POST' && $uriPath === '/admin/security/test-alert' && Helpers::verifyCsrf()) {
+        $ok = SecurityService::dispatchExternalAlert(
+            'test_security_alert',
+            'high',
+            (string) $user['email'],
+            'Ini adalah notifikasi UJI COBA dari sistem deteksi penyusup Ambon Creative. Jika pesan ini masuk, notifikasi akses ilegal Anda sudah AKTIF 100%!',
+            SecurityService::clientIp(),
+            SecurityService::userAgent(),
+            gmdate('Y-m-d H:i:s')
+        );
+        if ($ok) {
+            $_SESSION['ambonai_flash'] = '✓ Tes notifikasi keamanan BERHASIL dikirim ke saluran aktif Anda (Telegram / Email / Webhook)!';
+        } else {
+            $_SESSION['ambonai_admin_error'] = 'Belum ada saluran notifikasi eksternal yang berhasil menerima tes. Isi minimal Email Admin atau Telegram Bot Token + Chat ID lalu Simpan terlebih dahulu.';
+        }
+        redirectTo('/admin#keamanan');
+    }
+
+    if ($method === 'POST' && $uriPath === '/admin/security/block-ip' && Helpers::verifyCsrf()) {
+        $ip = trim((string) ($_POST['ip_address'] ?? ''));
+        $reason = trim((string) ($_POST['reason'] ?? 'Diblokir manual oleh Admin'));
+        if ($ip === SecurityService::clientIp()) {
+            $_SESSION['ambonai_admin_error'] = 'Tidak bisa memblokir IP Anda sendiri (' . $ip . ').';
+        } elseif (filter_var($ip, FILTER_VALIDATE_IP)) {
+            SecurityService::blockIp($ip, $reason, null);
+            $_SESSION['ambonai_flash'] = "✓ IP {$ip} berhasil diblokir permanen dari website!";
+        }
+        redirectTo('/admin#keamanan');
+    }
+
+    if ($method === 'POST' && $uriPath === '/admin/security/unblock-ip' && Helpers::verifyCsrf()) {
+        $ip = trim((string) ($_POST['ip_address'] ?? ''));
+        if ($ip !== '') {
+            SecurityService::unblockIp($ip);
+            $_SESSION['ambonai_flash'] = "✓ Blokir IP {$ip} telah dibuka.";
+        }
+        redirectTo('/admin#keamanan');
+    }
+
+    if ($method === 'POST' && $uriPath === '/admin/security/mark-read' && Helpers::verifyCsrf()) {
+        SecurityService::markAllRead();
+        $_SESSION['ambonai_flash'] = '✓ Seluruh notifikasi keamanan ditandai sudah dibaca.';
+        redirectTo('/admin#keamanan');
+    }
 
     if ($method === 'POST' && $uriPath === '/admin/settings' && Helpers::verifyCsrf()) {
         $fields = [
@@ -491,7 +661,8 @@ if (str_starts_with($uriPath, '/admin')) {
     $usersList = $pdo->query('SELECT id, name, email, role, credits_idr, created_at FROM users ORDER BY id DESC LIMIT 50')->fetchAll();
 
     $flash = (string) ($_SESSION['ambonai_flash'] ?? '');
-    unset($_SESSION['ambonai_flash']);
+    $adminError = (string) ($_SESSION['ambonai_admin_error'] ?? '');
+    unset($_SESSION['ambonai_flash'], $_SESSION['ambonai_admin_error']);
 
     renderPage('admin', 'Panel Admin', 'admin', [
         'stats' => $stats,
@@ -505,6 +676,12 @@ if (str_starts_with($uriPath, '/admin')) {
         'googleConfigured' => GoogleAuthService::isConfigured(),
         'googleRedirectUri' => GoogleAuthService::redirectUri(),
         'flash' => $flash,
+        'adminError' => $adminError,
+        'usingDefaultPass' => SecurityService::isUsingDefaultAdminPassword($user),
+        'unreadSecurityAlerts' => SecurityService::unreadAlertCount(),
+        'securityEvents' => SecurityService::recentEvents(30),
+        'blockedIps' => SecurityService::blockedIps(),
+        'currentIp' => SecurityService::clientIp(),
     ]);
 }
 

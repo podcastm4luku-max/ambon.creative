@@ -33,11 +33,21 @@ spl_autoload_register(static function (string $class): void {
 
 \AmbonAI\Helpers::loadEnv(base_path('.env'));
 
+if (PHP_SAPI !== 'cli') {
+    \AmbonAI\Services\SecurityService::sendSecurityHeaders();
+}
+
 if (session_status() === PHP_SESSION_NONE && PHP_SAPI !== 'cli') {
+    @ini_set('session.use_strict_mode', '1');
+    @ini_set('session.use_only_cookies', '1');
+    $isHttps = (! empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
     session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
         'httponly' => true,
         'samesite' => 'Lax',
-        'secure' => (! empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),
+        'secure' => $isHttps,
     ]);
     session_start();
 }

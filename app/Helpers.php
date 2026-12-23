@@ -86,16 +86,70 @@ class Helpers
         }
     }
 
+    public static function establishSession(array $user): void
+    {
+        session_regenerate_id(true);
+        $_SESSION['ambonai_user_id'] = (int) $user['id'];
+        $_SESSION['ambonai_session_ver'] = (int) ($user['session_version'] ?? 1);
+        $_SESSION['ambonai_login_ua'] = hash('sha256', (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+        $_SESSION['ambonai_last_active'] = time();
+        $_SESSION['ambonai_csrf'] = bin2hex(random_bytes(24));
+    }
+
     public static function currentUser(): ?array
     {
         if (empty($_SESSION['ambonai_user_id'])) {
             return null;
         }
-        $stmt = Database::pdo()->prepare('SELECT id, name, email, role, credits_idr, google_id, avatar_url, created_at FROM users WHERE id = ?');
+        $stmt = Database::pdo()->prepare(
+            'SELECT id, name, email, role, credits_idr, google_id, avatar_url, session_version, last_login_ip, last_login_at, created_at
+             FROM users WHERE id = ?'
+        );
         $stmt->execute([(int) $_SESSION['ambonai_user_id']]);
         $user = $stmt->fetch();
+        if (! $user) {
+            unset($_SESSION['ambonai_user_id']);
+            return null;
+        }
 
-        return $user ?: null;
+        // Invalidate session immediately if password was rotated or "logout all devices" was triggered
+        $dbVer = (int) ($user['session_version'] ?? 1);
+        $sessVer = (int) ($_SESSION['ambonai_session_ver'] ?? 0);
+        if ($sessVer > 0 && $sessVer !== $dbVer) {
+            $_SESSION = [];
+            return null;
+        }
+        if ($sessVer === 0) {
+            $_SESSION['ambonai_session_ver'] = $dbVer;
+        }
+
+        // Enforce 60-minute idle timeout on Admin accounts
+        $now = time();
+        $lastActive = (int) ($_SESSION['ambonai_last_active'] ?? $now);
+        if (($user['role'] ?? '') === 'admin' && ($now - $lastActive) > 3600) {
+            $_SESSION = [];
+            return null;
+        }
+
+        // Detect stolen admin session cookie replayed on a different browser/User-Agent
+        $curUaHash = hash('sha256', (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+        $bindUaHash = (string) ($_SESSION['ambonai_login_ua'] ?? '');
+        if (($user['role'] ?? '') === 'admin' && $bindUaHash !== '' && ! hash_equals($bindUaHash, $curUaHash)) {
+            Services\SecurityService::logAndAlert(
+                'session_hijack_suspect',
+                'critical',
+                (string) $user['email'],
+                'Terdeteksi percobaan pembajakan sesi ADMIN (User-Agent berubah mendadak). Sesi diputus otomatis!',
+                (int) $user['id'],
+                true
+            );
+            $_SESSION = [];
+            return null;
+        }
+
+        $_SESSION['ambonai_last_active'] = $now;
+
+        return $user;
     }
 
     public static function csrfToken(): string

@@ -174,8 +174,12 @@ class GoogleAuthService
         $origin = (string) ($_SESSION['ambonai_google_origin'] ?? 'login');
         unset($_SESSION['ambonai_google_origin']);
 
-        session_regenerate_id(true);
-        $_SESSION['ambonai_user_id'] = $userId;
+        $uRowStmt = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
+        $uRowStmt->execute([$userId]);
+        $uRow = $uRowStmt->fetch() ?: ['id' => $userId, 'email' => $email, 'role' => $role, 'session_version' => 1];
+
+        Helpers::establishSession($uRow);
+        SecurityService::recordSuccessfulLogin($uRow, 'google');
 
         return ['ok' => true, 'user_id' => $userId, 'is_new' => $isNew, 'role' => $role, 'origin' => $origin];
     }

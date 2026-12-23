@@ -16,8 +16,8 @@ cd "d:\TV Digital Detik Ambon\ambonai-creative"
 php -S 127.0.0.1:8090 -t public public/index.php
 ```
 Buka `http://127.0.0.1:8090`
-- **Admin Default:** `admin@ambonai.id` / `AmbonAI2026!`
-- Masuk ke `/admin` untuk mengisi **API Key fal.ai**, **API Key AIport**, **Margin Keuntungan (%)**, serta pengaturan **QRIS / OVO / Tripay / Midtrans**.
+- **Admin Awal:** diatur lewat `.env` (`ADMIN_EMAIL` / `ADMIN_PASSWORD`), lalu segera ganti password lewat `/admin#keamanan` atau jalankan `php deploy/rotate-admin-password.php --random`.
+- Masuk ke `/admin` untuk mengisi **API Key fal.ai**, **API Key AIport**, **Notifikasi Keamanan (Email/Telegram/Webhook)**, **Margin Keuntungan (%)**, serta pengaturan **QRIS / OVO / Tripay / Midtrans**.
 
 ## Cara Pasang di VPS Ubuntu Tahunan (1 Perintah)
 1. Upload folder `ambonai-creative` ke VPS Ubuntu Anda (misal `/root/ambonai-creative`).

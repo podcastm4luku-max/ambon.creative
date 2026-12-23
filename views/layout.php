@@ -40,8 +40,12 @@ $isDarkShell = in_array($activeNav, ['home', 'studio'], true);
                     <a href="/studio" class="nav-link <?= $activeNav === 'studio' ? 'active' : '' ?>">Studio</a>
                     <a href="/#paket-harga" class="nav-link <?= $activeNav === 'topup' ? 'active' : '' ?>">Harga</a>
                     <a href="/studio?tab=image" class="nav-link">Gambar 4K</a>
-                    <?php if ($user && ($user['role'] ?? '') === 'admin'): ?>
-                        <a href="/admin" class="nav-link <?= $activeNav === 'admin' ? 'active' : '' ?>" style="color:var(--coral);font-weight:800;">Panel Admin</a>
+                    <?php if ($user && ($user['role'] ?? '') === 'admin'):
+                        $secAlerts = \AmbonAI\Services\SecurityService::unreadAlertCount();
+                    ?>
+                        <a href="/admin" class="nav-link <?= $activeNav === 'admin' ? 'active' : '' ?>" style="color:var(--coral);font-weight:800;">
+                            Panel Admin<?php if ($secAlerts > 0): ?> <span style="background:#dc2626;color:#fff;padding:1px 7px;border-radius:999px;font-size:11px;margin-left:4px;">🚨 <?= $secAlerts ?></span><?php endif; ?>
+                        </a>
                     <?php endif; ?>
                 </nav>
             </div>

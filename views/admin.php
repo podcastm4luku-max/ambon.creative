@@ -11,6 +11,12 @@
 /** @var bool $googleConfigured */
 /** @var string $googleRedirectUri */
 /** @var string $flash */
+/** @var string $adminError */
+/** @var bool $usingDefaultPass */
+/** @var int $unreadSecurityAlerts */
+/** @var array $securityEvents */
+/** @var array $blockedIps */
+/** @var string $currentIp */
 
 use AmbonAI\Helpers;
 ?>
@@ -18,15 +24,44 @@ use AmbonAI\Helpers;
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
         <div>
             <span class="badge badge-rose">👑 Panel Admin SaaS</span>
-            <h1 style="margin:6px 0 0;font-size:26px;">Kontrol Penuh AmbonAI Creative</h1>
+            <h1 style="margin:6px 0 0;font-size:26px;">Kontrol Penuh Ambon Creative</h1>
         </div>
-        <span class="badge <?= $ffmpegReady ? 'badge-green' : 'badge-amber' ?>">
-            <?= $ffmpegReady ? '✓ FFmpeg Server Aktif' : '⚠ FFmpeg Belum Terpasang (Pasang di VPS Linux)' ?>
-        </span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <a href="#keamanan" class="badge <?= ($unreadSecurityAlerts ?? 0) > 0 ? 'badge-rose' : 'badge-green' ?>" style="text-decoration:none;">
+                <?= ($unreadSecurityAlerts ?? 0) > 0
+                    ? '🚨 ' . (int) $unreadSecurityAlerts . ' Peringatan Penyusup Baru!'
+                    : '🛡️ Keamanan Aktif • IP Anda: ' . Helpers::e($currentIp ?? '') ?>
+            </a>
+            <span class="badge <?= $ffmpegReady ? 'badge-green' : 'badge-amber' ?>">
+                <?= $ffmpegReady ? '✓ FFmpeg Server Aktif' : '⚠ FFmpeg Belum Terpasang' ?>
+            </span>
+        </div>
     </div>
+
+    <?php if (! empty($usingDefaultPass)): ?>
+        <div class="alert alert-err" style="border:2px solid #dc2626;background:#fef2f2;color:#991b1b;margin-bottom:14px;">
+            <strong>🚨 BAHAYA TINGGI — PASSWORD BAWAAN MASIH AKTIF!</strong><br>
+            Akun Admin Anda masih memakai password default. Segera ganti dengan password kuat minimal 12 karakter di bagian <a href="#keamanan" style="color:#991b1b;font-weight:800;text-decoration:underline;">🛡️ Pusat Keamanan di bawah ini</a> sekarang juga!
+        </div>
+    <?php endif; ?>
+
+    <?php if (($unreadSecurityAlerts ?? 0) > 0): ?>
+        <div class="alert alert-err" style="border:2px solid #ea580c;background:#fff7ed;color:#9a3412;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+                <strong>🚨 DETEKSI AKSES ILEGAL:</strong> Terdapat <strong><?= (int) $unreadSecurityAlerts ?></strong> percobaan masuk mencurigakan / ilegal yang belum dibaca. Periksa daftar IP di bagian <a href="#keamanan" style="color:#9a3412;font-weight:800;text-decoration:underline;">Log Deteksi Penyusup</a>.
+            </div>
+            <form method="POST" action="/admin/security/mark-read" style="margin:0;">
+                <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                <button type="submit" class="btn btn-secondary btn-sm">✓ Tandai Sudah Dibaca</button>
+            </form>
+        </div>
+    <?php endif; ?>
 
     <?php if ($flash !== ''): ?>
         <div class="alert alert-ok"><?= Helpers::e($flash) ?></div>
+    <?php endif; ?>
+    <?php if (! empty($adminError)): ?>
+        <div class="alert alert-err"><?= Helpers::e($adminError) ?></div>
     <?php endif; ?>
 
     <!-- KPI Stats -->
@@ -44,10 +79,233 @@ use AmbonAI\Helpers;
             <div style="font-size:24px;font-weight:900;margin-top:4px;color:var(--emerald);"><?= Helpers::formatRp((int) $stats['revenue_idr']) ?></div>
         </div>
         <div class="card">
-            <div style="font-size:12px;color:var(--muted);">Top-Up Pending</div>
-            <div style="font-size:28px;font-weight:900;margin-top:4px;color:var(--coral);"><?= count($pendingTx) ?></div>
+            <div style="font-size:12px;color:var(--muted);">Alert Keamanan / IP Blokir</div>
+            <div style="font-size:24px;font-weight:900;margin-top:4px;color:<?= ($unreadSecurityAlerts ?? 0) > 0 ? '#dc2626' : 'var(--emerald)' ?>;">
+                <?= (int) ($unreadSecurityAlerts ?? 0) ?> <span style="font-size:13px;color:var(--muted);">/ <?= count($blockedIps ?? []) ?> IP</span>
+            </div>
         </div>
     </div>
+
+    <!-- Security Center: Change Admin Password + Intrusion Notifications + Audit Log -->
+    <div id="keamanan" class="card" style="margin-bottom:22px;border:1.5px solid rgba(220,38,38,.35);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
+            <div>
+                <h2 style="margin:0;font-size:19px;">🛡️ Pusat Keamanan, Ganti Password Admin &amp; Notifikasi Akses Ilegal</h2>
+                <div style="font-size:12.5px;color:var(--muted);margin-top:3px;">
+                    Proteksi aktif: Auto-Lockout Brute-Force, Deteksi SQLi/XSS/Scanner, Anti-Hijack Sesi, Anti-PHP Upload, &amp; Alert Real-Time.
+                </div>
+            </div>
+            <form method="POST" action="/admin/security/logout-all" style="margin:0;" onsubmit="return confirm('Keluarkan paksa semua perangkat lain yang login ke akun Admin?');">
+                <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                <button type="submit" class="btn btn-secondary btn-sm">🔒 Keluarkan Semua Perangkat Lain</button>
+            </form>
+        </div>
+
+        <div class="grid grid-2" style="gap:18px;margin-bottom:18px;">
+            <!-- 1. Change Admin Password & Email -->
+            <form method="POST" action="/admin/security/password" style="background:var(--bg-soft);padding:16px;border-radius:12px;border:1px solid var(--border);">
+                <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                <h3 style="margin:0 0 10px;font-size:15px;">🔐 Ganti Password &amp; Email Login Admin</h3>
+                <div style="margin-bottom:10px;">
+                    <label class="field-label">Email Login Admin</label>
+                    <input type="email" name="new_email" required value="<?= Helpers::e((string) ($user['email'] ?? '')) ?>">
+                </div>
+                <div style="margin-bottom:10px;">
+                    <label class="field-label">Password Admin Saat Ini</label>
+                    <input type="password" name="current_password" required placeholder="Masukkan password lama">
+                </div>
+                <div style="margin-bottom:10px;">
+                    <label class="field-label" style="display:flex;justify-content:space-between;align-items:center;">
+                        <span>Password Baru (Min. 12 Karakter: Huruf Besar, Kecil, Angka &amp; Simbol)</span>
+                        <button type="button" id="btnGenStrongPass" class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:11px;">⚡ Buat Acak Kuat</button>
+                    </label>
+                    <input type="text" id="newAdminPass" name="new_password" required minlength="12" autocomplete="new-password" placeholder="Contoh: Ambon#Studio2026!Kuat">
+                </div>
+                <div style="margin-bottom:12px;">
+                    <label class="field-label">Ulangi Password Baru</label>
+                    <input type="text" id="confirmAdminPass" name="confirm_password" required minlength="12" autocomplete="new-password" placeholder="Ketik ulang password baru">
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm" style="width:100%;">🔐 Simpan Password Baru &amp; Putus Sesi Lain</button>
+            </form>
+
+            <!-- 2. Real-Time Intrusion Alert Channels -->
+            <div style="background:var(--bg-soft);padding:16px;border-radius:12px;border:1px solid var(--border);">
+                <form method="POST" action="/admin/security/settings">
+                    <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                    <h3 style="margin:0 0 10px;font-size:15px;">🚨 Notifikasi Real-Time Jika Ada Akun Masuk Ilegal</h3>
+                    <div style="margin-bottom:10px;">
+                        <label class="field-label">Email Penerima Peringatan Keamanan</label>
+                        <input type="email" name="security_alert_email" value="<?= Helpers::e($settings['security_alert_email'] ?? '') ?>" placeholder="emailpribadi@gmail.com">
+                    </div>
+                    <div class="grid grid-2" style="gap:8px;margin-bottom:10px;">
+                        <div>
+                            <label class="field-label">Telegram Bot Token (Notif Instan ke HP)</label>
+                            <input type="password" name="security_telegram_bot_token" value="<?= Helpers::e($settings['security_telegram_bot_token'] ?? '') ?>" placeholder="123456:ABC-DEF...">
+                        </div>
+                        <div>
+                            <label class="field-label">Telegram Chat ID Anda</label>
+                            <input type="text" name="security_telegram_chat_id" value="<?= Helpers::e($settings['security_telegram_chat_id'] ?? '') ?>" placeholder="mis: 987654321">
+                        </div>
+                    </div>
+                    <div style="margin-bottom:10px;">
+                        <label class="field-label">Webhook URL Opsional (WA Gateway / Discord / Slack)</label>
+                        <input type="text" name="security_webhook_url" value="<?= Helpers::e($settings['security_webhook_url'] ?? '') ?>" placeholder="https://discord.com/api/webhooks/... atau API WA">
+                    </div>
+                    <div class="grid grid-2" style="gap:8px;margin-bottom:10px;">
+                        <div>
+                            <label class="field-label">Batas Gagal Login (Auto-Blokir IP)</label>
+                            <input type="number" name="security_max_attempts" min="3" max="20" value="<?= Helpers::e($settings['security_max_attempts'] ?? '5') ?>">
+                        </div>
+                        <div>
+                            <label class="field-label">Durasi Kunci IP (Menit)</label>
+                            <input type="number" name="security_lockout_minutes" min="5" max="1440" value="<?= Helpers::e($settings['security_lockout_minutes'] ?? '15') ?>">
+                        </div>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin-bottom:12px;cursor:pointer;">
+                        <input type="checkbox" name="security_alert_on_new_ip" value="1" <?= ($settings['security_alert_on_new_ip'] ?? '1') === '1' ? 'checked' : '' ?> style="width:auto;">
+                        <span>Kirim notifikasi segera jika akun Admin login dari IP baru</span>
+                    </label>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="submit" class="btn btn-primary btn-sm" style="flex:1;">💾 Simpan Proteksi</button>
+                    </div>
+                </form>
+                <form method="POST" action="/admin/security/test-alert" style="margin-top:8px;">
+                    <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                    <button type="submit" class="btn btn-secondary btn-sm" style="width:100%;">🧪 Kirim Tes Notifikasi ke Email / Telegram / Webhook</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- 3. Intrusion Audit Table -->
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0 8px;">
+            <h3 style="margin:0;font-size:15px;">📋 Log Deteksi Akses Ilegal &amp; Aktivitas Mencurigakan</h3>
+            <?php if (($unreadSecurityAlerts ?? 0) > 0): ?>
+                <form method="POST" action="/admin/security/mark-read" style="margin:0;">
+                    <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                    <button type="submit" class="btn btn-secondary btn-sm">✓ Tandai Semua Dibaca</button>
+                </form>
+            <?php endif; ?>
+        </div>
+        <div style="overflow-x:auto;margin-bottom:14px;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Waktu (WIT)</th>
+                        <th>Level</th>
+                        <th>Kejadian</th>
+                        <th>Target / Akun</th>
+                        <th>IP Penyerang</th>
+                        <th>Detail</th>
+                        <th>Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (empty($securityEvents)): ?>
+                        <tr><td colspan="7" style="color:var(--muted);">Belum ada aktivitas mencurigakan — website aman terkendali.</td></tr>
+                    <?php else: ?>
+                        <?php foreach ($securityEvents as $ev):
+                            $sev = (string) ($ev['severity'] ?? 'info');
+                            $sevStyle = $sev === 'critical'
+                                ? 'background:#dc2626;color:#fff;'
+                                : ($sev === 'high' ? 'background:#ea580c;color:#fff;' : ($sev === 'medium' ? 'background:#d97706;color:#fff;' : 'background:#0f766e;color:#fff;'));
+                            $witStr = gmdate('d/m H:i:s', strtotime((string) $ev['created_at'] . ' UTC') + 9 * 3600);
+                            $evIp = (string) ($ev['ip_address'] ?? '');
+                        ?>
+                            <tr style="<?= empty($ev['is_read']) && $sev !== 'info' ? 'background:rgba(220,38,38,.06);' : '' ?>">
+                                <td style="white-space:nowrap;font-size:12px;"><?= Helpers::e($witStr) ?></td>
+                                <td><span class="badge" style="<?= $sevStyle ?>font-size:10.5px;"><?= Helpers::e(strtoupper($sev)) ?></span></td>
+                                <td style="font-size:12px;font-weight:700;"><?= Helpers::e((string) $ev['event_type']) ?></td>
+                                <td style="font-size:12px;"><?= Helpers::e((string) $ev['target_identity']) ?></td>
+                                <td style="font-family:monospace;font-size:12px;"><?= Helpers::e($evIp) ?></td>
+                                <td style="font-size:12px;max-width:340px;">
+                                    <?= Helpers::e((string) $ev['details']) ?>
+                                    <?php if (! empty($ev['notified_external'])): ?>
+                                        <span style="color:var(--emerald);font-weight:700;"> [Notif Terkirim]</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if ($evIp !== '' && $evIp !== ($currentIp ?? '') && $sev !== 'info'): ?>
+                                        <form method="POST" action="/admin/security/block-ip" style="margin:0;">
+                                            <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                                            <input type="hidden" name="ip_address" value="<?= Helpers::e($evIp) ?>">
+                                            <input type="hidden" name="reason" value="<?= Helpers::e('Diblokir dari event ' . $ev['event_type']) ?>">
+                                            <button type="submit" class="btn btn-secondary btn-sm" style="color:#dc2626;border-color:#fca5a5;">🚫 Blokir IP</button>
+                                        </form>
+                                    <?php else: ?>
+                                        <span style="font-size:11px;color:var(--muted);">—</span>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+
+        <?php if (! empty($blockedIps)): ?>
+            <h3 style="margin:12px 0 8px;font-size:14.5px;">🚫 Daftar IP Terblokir (<?= count($blockedIps) ?>)</h3>
+            <div style="overflow-x:auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>IP Address</th>
+                            <th>Alasan</th>
+                            <th>Berakhir</th>
+                            <th>Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($blockedIps as $bip): ?>
+                            <tr>
+                                <td style="font-family:monospace;font-weight:700;"><?= Helpers::e((string) $bip['ip_address']) ?></td>
+                                <td style="font-size:12.5px;"><?= Helpers::e((string) $bip['reason']) ?></td>
+                                <td style="font-size:12px;"><?= ! empty($bip['expires_at']) ? Helpers::e((string) $bip['expires_at']) . ' UTC' : 'Permanen' ?></td>
+                                <td>
+                                    <form method="POST" action="/admin/security/unblock-ip" style="margin:0;">
+                                        <input type="hidden" name="_token" value="<?= Helpers::e(Helpers::csrfToken()) ?>">
+                                        <input type="hidden" name="ip_address" value="<?= Helpers::e((string) $bip['ip_address']) ?>">
+                                        <button type="submit" class="btn btn-secondary btn-sm">✓ Buka Blokir</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+    </div>
+
+    <script>
+    (function () {
+        var btn = document.getElementById('btnGenStrongPass');
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+            var upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+            var lower = 'abcdefghijkmnopqrstuvwxyz';
+            var nums = '23456789';
+            var syms = '!@#$%&*?';
+            var all = upper + lower + nums + syms;
+            var arr = new Uint32Array(18);
+            window.crypto.getRandomValues(arr);
+            var chars = [
+                upper[arr[0] % upper.length],
+                lower[arr[1] % lower.length],
+                nums[arr[2] % nums.length],
+                syms[arr[3] % syms.length]
+            ];
+            for (var i = 4; i < 16; i++) {
+                chars.push(all[arr[i] % all.length]);
+            }
+            for (var j = chars.length - 1; j > 0; j--) {
+                var k = arr[j] % (j + 1);
+                var t = chars[j]; chars[j] = chars[k]; chars[k] = t;
+            }
+            var pw = chars.join('');
+            document.getElementById('newAdminPass').value = pw;
+            document.getElementById('confirmAdminPass').value = pw;
+        });
+    })();
+    </script>
 
     <!-- Pending Top-Up Approvals -->
     <div class="card" style="margin-bottom:22px;">

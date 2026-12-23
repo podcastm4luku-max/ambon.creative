@@ -132,6 +132,29 @@ class Database
             updated_at VARCHAR(32) NOT NULL
         )");
 
+        $pdo->exec("CREATE TABLE IF NOT EXISTS security_events (
+            id {$autoInc},
+            event_type VARCHAR(60) NOT NULL,
+            severity VARCHAR(20) NOT NULL DEFAULT 'medium',
+            user_id INTEGER NULL,
+            target_identity VARCHAR(180) NOT NULL DEFAULT '',
+            ip_address VARCHAR(64) NOT NULL DEFAULT '',
+            user_agent VARCHAR(255) NOT NULL DEFAULT '',
+            request_uri VARCHAR(255) NOT NULL DEFAULT '',
+            details TEXT NOT NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            notified_external INTEGER NOT NULL DEFAULT 0,
+            created_at VARCHAR(32) NOT NULL
+        )");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS blocked_ips (
+            id {$autoInc},
+            ip_address VARCHAR(64) NOT NULL UNIQUE,
+            reason VARCHAR(255) NOT NULL DEFAULT '',
+            expires_at VARCHAR(32) NULL,
+            created_at VARCHAR(32) NOT NULL
+        )");
+
         self::seedDefaults($pdo);
     }
 
@@ -155,6 +178,9 @@ class Database
         $required = [
             'google_id' => 'VARCHAR(120) NULL',
             'avatar_url' => 'TEXT NULL',
+            'session_version' => 'INTEGER NOT NULL DEFAULT 1',
+            'last_login_ip' => 'VARCHAR(64) NULL',
+            'last_login_at' => 'VARCHAR(32) NULL',
         ];
 
         foreach ($required as $name => $definition) {
@@ -202,6 +228,13 @@ class Database
             'google_client_secret' => (string) env('GOOGLE_CLIENT_SECRET', ''),
             'google_redirect_uri' => (string) env('GOOGLE_REDIRECT_URI', ''),
             'admin_google_email' => (string) env('ADMIN_GOOGLE_EMAIL', ''),
+            'security_alert_email' => (string) env('SECURITY_ALERT_EMAIL', ''),
+            'security_telegram_bot_token' => (string) env('SECURITY_TELEGRAM_BOT_TOKEN', ''),
+            'security_telegram_chat_id' => (string) env('SECURITY_TELEGRAM_CHAT_ID', ''),
+            'security_webhook_url' => (string) env('SECURITY_WEBHOOK_URL', ''),
+            'security_max_attempts' => '5',
+            'security_lockout_minutes' => '15',
+            'security_alert_on_new_ip' => '1',
         ];
 
         $checkStmt = $pdo->prepare('SELECT setting_key FROM settings WHERE setting_key = ?');
