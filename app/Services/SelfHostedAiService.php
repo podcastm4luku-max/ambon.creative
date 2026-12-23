@@ -64,11 +64,15 @@ class SelfHostedAiService
         $audioPayload = self::toTransferableSource(trim((string) ($input['audio_source_url'] ?? '')), 'audio/mpeg');
 
         $endpoint = $isAvatar ? '/v1/avatar' : '/v1/video';
+        $cloneSourceRaw = trim((string) ($input['voice_clone_source'] ?? ''));
+        $clonePayload = $cloneSourceRaw !== '' ? self::toTransferableSource($cloneSourceRaw, 'audio/mpeg') : '';
         $payload = [
             'prompt' => $prompt,
             'image_source' => $imagePayload,
             'audio_source' => $audioPayload,
             'voice_id' => (string) ($input['voice_id'] ?? 'nadya_news'),
+            'voice_clone_source' => $clonePayload,
+            'voice_clone_gender' => (string) ($input['voice_clone_gender'] ?? 'female'),
             'duration' => $durationSec,
             'aspect_ratio' => $aspectRatio,
             'resolution' => $resolution,
@@ -200,7 +204,7 @@ class SelfHostedAiService
         return $key !== '' ? ['Authorization' => 'Bearer ' . $key] : [];
     }
 
-    private static function toTransferableSource(string $source, string $defaultMime): string
+    public static function toTransferableSource(string $source, string $defaultMime): string
     {
         if ($source === '' || str_starts_with($source, 'data:') || preg_match('#^https?://#i', $source)) {
             return $source;

@@ -315,6 +315,7 @@ if ($method === 'GET' && $uriPath === '/studio') {
         'imageEngines' => ModelCatalog::imageEngines(),
         'tenTools' => ModelCatalog::tenTools(),
         'voices' => VoiceTtsService::catalog(),
+        'voiceClones' => VoiceTtsService::userClones((int) $user['id']),
         'generations' => $generations,
         'ffmpegReady' => FfmpegService::isAvailable(),
         'selfHostedHealth' => SelfHostedAiService::health(),
@@ -352,11 +353,148 @@ if ($method === 'POST' && $uriPath === '/api/ai/voice') {
         Helpers::json(['ok' => false, 'message' => 'Token CSRF tidak valid.'], 419);
     }
     $in = Helpers::jsonInput();
-    $audioUrl = VoiceTtsService::synthesizeToFile((string) ($in['text'] ?? ''), (string) ($in['voice_id'] ?? 'nadya_news'));
+    $audioUrl = VoiceTtsService::synthesizeToFile(
+        (string) ($in['text'] ?? ''),
+        (string) ($in['voice_id'] ?? 'nadya_news'),
+        (int) $user['id']
+    );
     if (! $audioUrl) {
         Helpers::json(['ok' => false, 'message' => 'Gagal membuat audio narasi.'], 500);
     }
     Helpers::json(['ok' => true, 'audio_url' => $audioUrl]);
+}
+
+// Voice Cloning CRUD (upload 5-30s voice sample for video & audio studio)
+if ($method === 'POST' && $uriPath === '/api/voice-clones') {
+    if (! $user) {
+        Helpers::json(['ok' => false, 'message' => 'Silakan masuk terlebih dahulu.'], 401);
+    }
+    if (! Helpers::verifyCsrf()) {
+        Helpers::json(['ok' => false, 'message' => 'Token CSRF tidak valid.'], 419);
+    }
+    $name = trim((string) ($_POST['name'] ?? ''));
+    $gender = strtolower(trim((string) ($_POST['gender'] ?? 'female'))) === 'male' ? 'male' : 'female';
+    if ($name === '') {
+        Helpers::json(['ok' => false, 'message' => 'Nama profil suara kloning wajib diisi.'], 422);
+    }
+    if (empty($_FILES['audio']['tmp_name'])) {
+        Helpers::json(['ok' => false, 'message' => 'Unggah sampel rekaman suara (MP3/WAV/M4A/OGG, 5-30 detik).'], 422);
+    }
+    $ext = strtolower(pathinfo((string) ($_FILES['audio']['name'] ?? ''), PATHINFO_EXTENSION));
+    if (! in_array($ext, ['mp3', 'wav', 'm4a', 'ogg', 'webm'], true)) {
+        Helpers::json(['ok' => false, 'message' => 'Format audio tidak didukung. Gunakan MP3, WAV, M4A, atau OGG.'], 422);
+    }
+    $dir = public_path('uploads/media');
+    if (! is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+    $fname = 'vc-' . date('Ymd-His') . '-' . Helpers::randomHex(4) . '.' . $ext;
+    move_uploaded_file($_FILES['audio']['tmp_name'], $dir . DIRECTORY_SEPARATOR . $fname);
+    $relUrl = '/uploads/media/' . $fname;
+
+    $pdo = Database::pdo();
+    $now = gmdate('Y-m-d H:i:s');
+    $pdo->prepare('INSERT INTO voice_clones (user_id, name, gender, sample_url, created_at) VALUES (?, ?, ?, ?, ?)')
+        ->execute([(int) $user['id'], mb_substr($name, 0, 100), $gender, $relUrl, $now]);
+    $newId = (int) $pdo->lastInsertId();
+
+    Helpers::json([
+        'ok' => true,
+        'clone' => [
+            'id' => $newId,
+            'name' => mb_substr($name, 0, 100),
+            'gender' => $gender,
+            'sample_url' => $relUrl,
+        ],
+    ]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/voice-clones/(\d+)/delete$#', $uriPath, $m)) {
+    if (! $user) {
+        Helpers::json(['ok' => false, 'message' => 'Unauthorized'], 401);
+    }
+    if (! Helpers::verifyCsrf()) {
+        Helpers::json(['ok' => false, 'message' => 'CSRF invalid'], 419);
+    }
+    $cid = (int) $m[1];
+    $clone = VoiceTtsService::findClone($cid, (int) $user['id'], ($user['role'] ?? '') === 'admin');
+    if (! $clone) {
+        Helpers::json(['ok' => false, 'message' => 'Profil suara tidak ditemukan.'], 404);
+    }
+    $sampleRel = (string) ($clone['sample_url'] ?? '');
+    if (str_starts_with($sampleRel, '/uploads/')) {
+        $abs = public_path(ltrim($sampleRel, '/'));
+        if (is_file($abs)) {
+            @unlink($abs);
+        }
+    }
+    Database::pdo()->prepare('DELETE FROM voice_clones WHERE id = ?')->execute([$cid]);
+    Helpers::json(['ok' => true, 'id' => $cid]);
+}
+
+// Delete single generation item from Riwayat Generatif / Galeri Saya
+if ($method === 'POST' && preg_match('#^/api/generations/(\d+)/delete$#', $uriPath, $m)) {
+    if (! $user) {
+        Helpers::json(['ok' => false, 'message' => 'Unauthorized'], 401);
+    }
+    if (! Helpers::verifyCsrf()) {
+        Helpers::json(['ok' => false, 'message' => 'CSRF invalid'], 419);
+    }
+    $genId = (int) $m[1];
+    $pdo = Database::pdo();
+    $stmt = $pdo->prepare('SELECT * FROM generations WHERE id = ? LIMIT 1');
+    $stmt->execute([$genId]);
+    $row = $stmt->fetch();
+    if (! $row || ((int) $row['user_id'] !== (int) $user['id'] && ($user['role'] ?? '') !== 'admin')) {
+        Helpers::json(['ok' => false, 'message' => 'Riwayat render tidak ditemukan.'], 404);
+    }
+    foreach (['local_file_url', 'tts_audio_url'] as $col) {
+        $rel = (string) ($row[$col] ?? '');
+        if (str_starts_with($rel, '/uploads/')) {
+            $abs = public_path(ltrim($rel, '/'));
+            if (is_file($abs)) {
+                @unlink($abs);
+            }
+        }
+    }
+    $pdo->prepare('DELETE FROM generations WHERE id = ?')->execute([$genId]);
+    Helpers::json(['ok' => true, 'id' => $genId]);
+}
+
+// Clear user's generation history (all or failed/stuck only)
+if ($method === 'POST' && $uriPath === '/api/generations/clear') {
+    if (! $user) {
+        Helpers::json(['ok' => false, 'message' => 'Unauthorized'], 401);
+    }
+    if (! Helpers::verifyCsrf()) {
+        Helpers::json(['ok' => false, 'message' => 'CSRF invalid'], 419);
+    }
+    $in = Helpers::jsonInput();
+    $onlyFailed = ! empty($in['only_failed']);
+    $pdo = Database::pdo();
+    $sql = $onlyFailed
+        ? "SELECT id, local_file_url, tts_audio_url FROM generations WHERE user_id = ? AND status != 'completed'"
+        : 'SELECT id, local_file_url, tts_audio_url FROM generations WHERE user_id = ?';
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute([(int) $user['id']]);
+    $rows = $stmt->fetchAll();
+    foreach ($rows as $row) {
+        foreach (['local_file_url', 'tts_audio_url'] as $col) {
+            $rel = (string) ($row[$col] ?? '');
+            if (str_starts_with($rel, '/uploads/')) {
+                $abs = public_path(ltrim($rel, '/'));
+                if (is_file($abs)) {
+                    @unlink($abs);
+                }
+            }
+        }
+    }
+    if ($onlyFailed) {
+        $pdo->prepare("DELETE FROM generations WHERE user_id = ? AND status != 'completed'")->execute([(int) $user['id']]);
+    } else {
+        $pdo->prepare('DELETE FROM generations WHERE user_id = ?')->execute([(int) $user['id']]);
+    }
+    Helpers::json(['ok' => true, 'deleted' => count($rows)]);
 }
 
 if ($method === 'POST' && $uriPath === '/api/upload-media') {

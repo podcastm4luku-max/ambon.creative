@@ -459,4 +459,159 @@
       btn.disabled = false;
     }
   });
+
+  // =========================================================================
+  // DELETE RIWAYAT GENERATIF (SINGLE & CLEAR ALL / FAILED)
+  // =========================================================================
+  async function deleteGenerationById(genId) {
+    if (!genId || !confirm('Hapus item riwayat render ini?')) return;
+    try {
+      const res = await fetch('/api/generations/' + genId + '/delete', {
+        method: 'POST',
+        headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+      });
+      const d = await res.json();
+      if (res.ok && d.ok) {
+        document.querySelectorAll('[data-gen-id="' + genId + '"]').forEach((el) => el.remove());
+        const remaining = document.querySelectorAll('#galleryGrid .dstudio-gallery-item').length;
+        document.querySelectorAll('.dstudio-count-pill').forEach((p) => { p.textContent = String(remaining); });
+      }
+    } catch (_) {}
+  }
+
+  document.addEventListener('click', (e) => {
+    const delBtn = e.target.closest('.dstudio-history-del, .gallery-del-btn');
+    if (delBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      deleteGenerationById(delBtn.dataset.id);
+    }
+  });
+
+  async function clearGenerations(onlyFailed) {
+    const msg = onlyFailed
+      ? 'Hapus semua riwayat render yang GAGAL / macet?'
+      : 'Hapus SEMUA riwayat render di Riwayat Generatif dan Galeri Saya?';
+    if (!confirm(msg)) return;
+    try {
+      const res = await fetch('/api/generations/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+        body: JSON.stringify({ only_failed: !!onlyFailed }),
+      });
+      const d = await res.json();
+      if (res.ok && d.ok) {
+        window.location.reload();
+      }
+    } catch (_) {}
+  }
+
+  document.getElementById('clearHistoryBtn')?.addEventListener('click', () => clearGenerations(false));
+  document.getElementById('clearAllGalleryBtn')?.addEventListener('click', () => clearGenerations(false));
+  document.getElementById('clearFailedGalleryBtn')?.addEventListener('click', () => clearGenerations(true));
+
+  // =========================================================================
+  // VOICE CLONING (SAVE SAMPLE, USE IN VIDEO AI, DELETE)
+  // =========================================================================
+  function appendCloneOption(selectOptgroupId, clone) {
+    const grp = document.getElementById(selectOptgroupId);
+    if (!grp) return;
+    grp.style.display = '';
+    const opt = document.createElement('option');
+    opt.value = 'clone:' + clone.id;
+    opt.textContent = '🧬 [Kloning] ' + clone.name + ' (' + (clone.gender === 'male' ? 'Laki-laki' : 'Perempuan') + ')';
+    grp.prepend(opt);
+  }
+
+  document.getElementById('saveCloneVoiceBtn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('saveCloneVoiceBtn');
+    const name = (document.getElementById('cloneVoiceName')?.value || '').trim();
+    const gender = document.getElementById('cloneVoiceGender')?.value || 'female';
+    const file = document.getElementById('cloneVoiceFile')?.files?.[0];
+    if (!name) {
+      showAlert('cloneVoiceAlert', 'Isi nama profil suara kloning terlebih dahulu.', 'err');
+      return;
+    }
+    if (!file) {
+      showAlert('cloneVoiceAlert', 'Unggah file sampel suara asli Anda (5–30 detik MP3/WAV/M4A).', 'err');
+      return;
+    }
+    btn.disabled = true;
+    showAlert('cloneVoiceAlert', '⏳ Menyimpan sampel suara & membuat profil Voice Cloning...', 'info');
+    try {
+      const fd = new FormData();
+      fd.append('name', name);
+      fd.append('gender', gender);
+      fd.append('audio', file);
+      const res = await fetch('/api/voice-clones', {
+        method: 'POST',
+        headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' },
+        body: fd,
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        showAlert('cloneVoiceAlert', d.message || 'Gagal menyimpan kloning suara.', 'err');
+      } else {
+        const c = d.clone;
+        appendCloneOption('videoCloneOptgroup', c);
+        appendCloneOption('voiceCloneOptgroup', c);
+        const vSel = document.getElementById('videoVoiceId');
+        const oSel = document.getElementById('voiceOnlySelect');
+        if (vSel) vSel.value = 'clone:' + c.id;
+        if (oSel) oSel.value = 'clone:' + c.id;
+
+        const list = document.getElementById('voiceClonesList');
+        if (list) {
+          const item = document.createElement('div');
+          item.className = 'dstudio-clone-item';
+          item.dataset.cloneId = String(c.id);
+          item.innerHTML =
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+            '<div><strong style="color:#f8fafc;font-size:13px;">🧬 ' + c.name.replace(/</g, '&lt;') + '</strong>' +
+            '<span style="font-size:11px;color:#94a3b8;margin-left:6px;">(' + (c.gender === 'male' ? 'Laki-laki' : 'Perempuan') + ')</span></div>' +
+            '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
+            '<audio src="' + c.sample_url + '" controls style="height:28px;max-width:190px;"></audio>' +
+            '<button type="button" class="dstudio-download-btn use-clone-video-btn" data-clone-id="' + c.id + '" style="padding:5px 10px;font-size:11.5px;">🎬 Pakai di Video AI</button>' +
+            '<button type="button" class="dstudio-mini-danger del-clone-btn" data-clone-id="' + c.id + '">🗑 Hapus</button>' +
+            '</div></div>';
+          list.prepend(item);
+        }
+        document.getElementById('cloneVoiceName').value = '';
+        document.getElementById('cloneVoiceFile').value = '';
+        showAlert('cloneVoiceAlert', '✓ Suara kloning "' + c.name + '" aktif! Sudah otomatis dipilih untuk Video AI & Audio Studio.', 'ok');
+      }
+    } catch (_) {
+      showAlert('cloneVoiceAlert', 'Gagal terhubung ke server.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const useBtn = e.target.closest('.use-clone-video-btn');
+    if (useBtn) {
+      const cid = useBtn.dataset.cloneId;
+      const vSel = document.getElementById('videoVoiceId');
+      if (vSel) vSel.value = 'clone:' + cid;
+      switchStudioPanel('video');
+      showAlert('videoAlert', '✓ Suara Kloning sudah dipilih! Tulis naskah & klik Render Video AI HD.', 'ok');
+      return;
+    }
+    const delClone = e.target.closest('.del-clone-btn');
+    if (delClone) {
+      const cid = delClone.dataset.cloneId;
+      if (!cid || !confirm('Hapus profil suara kloning ini?')) return;
+      try {
+        const res = await fetch('/api/voice-clones/' + cid + '/delete', {
+          method: 'POST',
+          headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' },
+        });
+        const d = await res.json();
+        if (res.ok && d.ok) {
+          document.querySelectorAll('.dstudio-clone-item[data-clone-id="' + cid + '"]').forEach((el) => el.remove());
+          document.querySelectorAll('option[value="clone:' + cid + '"]').forEach((o) => o.remove());
+        }
+      } catch (_) {}
+    }
+  });
 })();

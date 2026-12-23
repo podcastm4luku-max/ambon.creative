@@ -155,6 +155,15 @@ class Database
             created_at VARCHAR(32) NOT NULL
         )");
 
+        $pdo->exec("CREATE TABLE IF NOT EXISTS voice_clones (
+            id {$autoInc},
+            user_id INTEGER NOT NULL,
+            name VARCHAR(120) NOT NULL,
+            gender VARCHAR(20) NOT NULL DEFAULT 'female',
+            sample_url TEXT NOT NULL,
+            created_at VARCHAR(32) NOT NULL
+        )");
+
         self::seedDefaults($pdo);
     }
 

@@ -4,10 +4,39 @@ declare(strict_types=1);
 
 namespace AmbonAI\Services;
 
+use AmbonAI\Database;
 use AmbonAI\Helpers;
 
 class VoiceTtsService
 {
+    public static function userClones(int $userId): array
+    {
+        if ($userId <= 0) {
+            return [];
+        }
+        $stmt = Database::pdo()->prepare('SELECT * FROM voice_clones WHERE user_id = ? ORDER BY id DESC LIMIT 20');
+        $stmt->execute([$userId]);
+
+        return $stmt->fetchAll();
+    }
+
+    public static function findClone(int $cloneId, int $userId, bool $isAdmin = false): ?array
+    {
+        if ($cloneId <= 0) {
+            return null;
+        }
+        $pdo = Database::pdo();
+        if ($isAdmin) {
+            $stmt = $pdo->prepare('SELECT * FROM voice_clones WHERE id = ? LIMIT 1');
+            $stmt->execute([$cloneId]);
+        } else {
+            $stmt = $pdo->prepare('SELECT * FROM voice_clones WHERE id = ? AND user_id = ? LIMIT 1');
+            $stmt->execute([$cloneId, $userId]);
+        }
+
+        return $stmt->fetch() ?: null;
+    }
+
     public static function catalog(): array
     {
         return [
@@ -35,14 +64,29 @@ class VoiceTtsService
      * Primary: Google Translate TTS (Indonesian/English).
      * Fallback: Local Windows SAPI / PowerShell TTS (offline capable) + FFmpeg voice shaping.
      */
-    public static function synthesizeToFile(string $text, string $voiceId = 'nadya_news'): ?string
+    public static function synthesizeToFile(string $text, string $voiceId = 'nadya_news', int $userId = 0): ?string
     {
         $clean = trim(preg_replace('/\s+/', ' ', $text) ?? $text);
         if ($clean === '') {
             return null;
         }
 
-        $voice = self::findVoice($voiceId);
+        $cloneSource = '';
+        $cloneGender = 'female';
+        $effectiveVoiceId = $voiceId;
+        if (str_starts_with($voiceId, 'clone:')) {
+            $cloneId = (int) substr($voiceId, 6);
+            $clone = self::findClone($cloneId, $userId, false);
+            if ($clone) {
+                $cloneGender = ($clone['gender'] ?? 'female') === 'male' ? 'male' : 'female';
+                $effectiveVoiceId = $cloneGender === 'male' ? 'rendy_anchor' : 'nadya_news';
+                $cloneSource = SelfHostedAiService::toTransferableSource((string) $clone['sample_url'], 'audio/mpeg');
+            } else {
+                $effectiveVoiceId = 'nadya_news';
+            }
+        }
+
+        $voice = self::findVoice($effectiveVoiceId);
         $tl = (string) ($voice['tl'] ?? 'id');
 
         $dir = public_path('uploads/media');
@@ -53,16 +97,18 @@ class VoiceTtsService
         $filename = 'voice-' . date('Ymd-His') . '-' . Helpers::randomHex(5) . '.mp3';
         $finalAbs = $dir . DIRECTORY_SEPARATOR . $filename;
 
-        // Priority 1: Self-Hosted Neural Edge-TTS (Broadcast Indonesian id-ID-GadisNeural / ArdiNeural)
+        // Priority 1: Self-Hosted Neural Edge-TTS + Optional Voice Cloning Timbre Transfer
         $shUrl = SelfHostedAiService::baseUrl();
         if ($shUrl !== '') {
             $headers = SelfHostedAiService::apiKey() !== '' ? ['Authorization' => 'Bearer ' . SelfHostedAiService::apiKey()] : [];
             $shResp = Helpers::httpRequest('POST', $shUrl . '/v1/tts', $headers, [
                 'text' => $clean,
-                'voice_id' => $voiceId,
-            ], 25);
+                'voice_id' => $effectiveVoiceId,
+                'voice_clone_source' => $cloneSource,
+                'voice_clone_gender' => $cloneGender,
+            ], 45);
             if ($shResp['ok'] && is_array($shResp['json']) && ! empty($shResp['json']['audio_path'])) {
-                $dl = Helpers::httpRequest('GET', $shUrl . (string) $shResp['json']['audio_path'], [], null, 20);
+                $dl = Helpers::httpRequest('GET', $shUrl . (string) $shResp['json']['audio_path'], [], null, 25);
                 if ($dl['ok'] && strlen($dl['body']) > 512) {
                     file_put_contents($finalAbs, $dl['body']);
 

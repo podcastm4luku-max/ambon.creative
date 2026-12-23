@@ -23,6 +23,26 @@ class MultiProviderAiService
             return ['ok' => false, 'message' => 'Prompt atau naskah wajib diisi.'];
         }
 
+        // Resolve user's Cloned Voice (voice_id = "clone:<id>") for any video engine
+        $voiceIdRaw = trim((string) ($input['voice_id'] ?? 'nadya_news'));
+        if (str_starts_with($voiceIdRaw, 'clone:')) {
+            $cloneId = (int) substr($voiceIdRaw, 6);
+            $clone = VoiceTtsService::findClone($cloneId, $userId, false);
+            if ($clone) {
+                $gender = ($clone['gender'] ?? 'female') === 'male' ? 'male' : 'female';
+                $input['voice_clone_source'] = (string) $clone['sample_url'];
+                $input['voice_clone_gender'] = $gender;
+                $input['voice_id'] = $gender === 'male' ? 'rendy_anchor' : 'nadya_news';
+                // For cloud/local engines that expect an audio_source_url, pre-generate cloned narration MP3
+                if ($engine['provider'] !== 'selfhosted' && empty($input['audio_source_url'])) {
+                    $clonedAudio = VoiceTtsService::synthesizeToFile($prompt, $voiceIdRaw, $userId);
+                    if ($clonedAudio) {
+                        $input['audio_source_url'] = $clonedAudio;
+                    }
+                }
+            }
+        }
+
         $costIdr = ModelCatalog::estimateVideoCost($engine, $durationSec);
         $deduct = self::deductUserCredits($userId, $costIdr);
         if (! $deduct['ok']) {

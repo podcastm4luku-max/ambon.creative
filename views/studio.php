@@ -4,6 +4,7 @@
 /** @var array $imageEngines */
 /** @var array $tenTools */
 /** @var array $voices */
+/** @var array $voiceClones */
 /** @var array $generations */
 /** @var bool $ffmpegReady */
 /** @var array $selfHostedHealth */
@@ -111,31 +112,42 @@ $gpuLabel = $gpuOnline ? (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'GPU 
                     <?php endif; ?>
                 </div>
 
-                <!-- Riwayat Generatif (Quick Play in Studio) -->
+                <!-- Riwayat Generatif (Quick Play & Delete in Studio) -->
                 <div class="dstudio-history-wrap">
                     <div class="dstudio-history-head">
                         <span>RIWAYAT GENERATIF</span>
-                        <button type="button" class="dstudio-history-all studio-tab-trigger" data-panel="gallery">Semua</button>
+                        <div style="display:flex;gap:6px;align-items:center;">
+                            <?php if (! empty($generations)): ?>
+                                <button type="button" id="clearHistoryBtn" class="dstudio-history-clear" title="Hapus semua riwayat">🗑 Hapus</button>
+                            <?php endif; ?>
+                            <button type="button" class="dstudio-history-all studio-tab-trigger" data-panel="gallery">Semua</button>
+                        </div>
                     </div>
-                    <div class="dstudio-history-list">
+                    <div class="dstudio-history-list" id="sidebarHistoryList">
                         <?php if (empty($generations)): ?>
                             <div style="font-size:11px;color:#64748b;padding:8px 4px;">Belum ada hasil render.</div>
                         <?php else: ?>
-                            <?php foreach (array_slice($generations, 0, 7) as $g): ?>
+                            <?php foreach (array_slice($generations, 0, 8) as $g): ?>
                                 <?php $mUrl = (string) ($g['local_file_url'] ?: $g['result_url'] ?: ''); ?>
-                                <button type="button"
-                                        class="dstudio-history-item"
-                                        data-media="<?= Helpers::e($mUrl) ?>"
-                                        data-cat="<?= Helpers::e((string) $g['category']) ?>"
-                                        data-title="<?= Helpers::e(mb_substr((string) $g['prompt'], 0, 60)) ?>">
-                                    <span class="dstudio-history-thumb">
-                                        <?= $g['category'] === 'image' ? '🖼️' : '▶' ?>
-                                    </span>
-                                    <span class="dstudio-history-text">
-                                        <strong><?= Helpers::e(mb_substr((string) $g['prompt'], 0, 26)) ?>...</strong>
-                                        <small><?= Helpers::e((string) $g['status'] === 'completed' ? 'Selesai' : strtoupper((string) $g['status'])) ?></small>
-                                    </span>
-                                </button>
+                                <div class="dstudio-history-row" data-gen-id="<?= (int) $g['id'] ?>">
+                                    <button type="button"
+                                            class="dstudio-history-item"
+                                            data-media="<?= Helpers::e($mUrl) ?>"
+                                            data-cat="<?= Helpers::e((string) $g['category']) ?>"
+                                            data-title="<?= Helpers::e(mb_substr((string) $g['prompt'], 0, 60)) ?>">
+                                        <span class="dstudio-history-thumb">
+                                            <?= $g['category'] === 'image' ? '🖼️' : '▶' ?>
+                                        </span>
+                                        <span class="dstudio-history-text">
+                                            <strong><?= Helpers::e(mb_substr((string) $g['prompt'], 0, 22)) ?>...</strong>
+                                            <small><?= Helpers::e((string) $g['status'] === 'completed' ? 'Selesai' : strtoupper((string) $g['status'])) ?></small>
+                                        </span>
+                                    </button>
+                                    <button type="button"
+                                            class="dstudio-history-del"
+                                            data-id="<?= (int) $g['id'] ?>"
+                                            title="Hapus riwayat ini">✕</button>
+                                </div>
                             <?php endforeach; ?>
                         <?php endif; ?>
                     </div>
@@ -253,18 +265,28 @@ $gpuLabel = $gpuOnline ? (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'GPU 
                             </div>
                         </div>
 
-                        <!-- Presenter Voice & Audio Row -->
+                        <!-- Presenter Voice, Voice Cloning & Audio Row -->
                         <div class="dstudio-voice-row">
                             <div>
-                                <label class="dstudio-label">SUARA PRESENTER VIRTUAL</label>
+                                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                                    <label class="dstudio-label" style="margin:0;">SUARA PRESENTER / KLONING SUARA</label>
+                                    <button type="button" class="dstudio-mini-clone-btn studio-tab-trigger" data-panel="voice">+ 🧬 Kloning Suara</button>
+                                </div>
                                 <select id="videoVoiceId" class="dstudio-select" style="width:100%;">
-                                    <?php foreach ($voices as $v): ?>
-                                        <option value="<?= Helpers::e($v['id']) ?>"><?= Helpers::e($v['name'] . ' (' . $v['role'] . ')') ?></option>
-                                    <?php endforeach; ?>
+                                    <optgroup id="videoCloneOptgroup" label="🧬 Suara Kloning Saya" <?= empty($voiceClones) ? 'style="display:none;"' : '' ?>>
+                                        <?php foreach (($voiceClones ?? []) as $vc): ?>
+                                            <option value="clone:<?= (int) $vc['id'] ?>">🧬 [Kloning] <?= Helpers::e((string) $vc['name']) ?> (<?= ($vc['gender'] ?? 'female') === 'male' ? 'Laki-laki' : 'Perempuan' ?>)</option>
+                                        <?php endforeach; ?>
+                                    </optgroup>
+                                    <optgroup label="🎙️ Presenter Bawaan Indonesia">
+                                        <?php foreach ($voices as $v): ?>
+                                            <option value="<?= Helpers::e($v['id']) ?>"><?= Helpers::e($v['name'] . ' (' . $v['role'] . ')') ?></option>
+                                        <?php endforeach; ?>
+                                    </optgroup>
                                 </select>
                             </div>
                             <div>
-                                <label class="dstudio-label">UPLOAD AUDIO LIP-SYNC (OPSIONAL)</label>
+                                <label class="dstudio-label">UPLOAD AUDIO LIP-SYNC LANGSUNG (OPSIONAL)</label>
                                 <input type="file" id="videoAudioFile" accept="audio/*" class="dstudio-file-input">
                             </div>
                         </div>
@@ -432,20 +454,76 @@ $gpuLabel = $gpuOnline ? (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'GPU 
                 </div>
 
                 <!-- =========================================================
-                     PANEL 3: AUDIO STUDIO AI (VOICE INDONESIA)
+                     PANEL 3: AUDIO STUDIO AI & VOICE CLONING (KLONING SUARA)
                      ========================================================= -->
                 <div id="panel-voice" class="studio-panel hidden">
+                    <!-- Voice Cloning Card -->
+                    <div class="dstudio-composer-card" style="margin-bottom:16px;border-color:rgba(217,155,56,.35);">
+                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                            <div>
+                                <strong style="color:#f8fafc;font-size:15px;">🧬 Kloning Suara AI (Voice Cloning untuk Video &amp; Berita)</strong>
+                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Unggah rekaman suara asli 5–30 detik (MP3/WAV/M4A). AI meniru warna suara &amp; pitch Anda dengan pelafalan Bahasa Indonesia jernih.</div>
+                            </div>
+                            <span class="dstudio-tag-hot">ZERO-SHOT</span>
+                        </div>
+                        <div class="dstudio-adv-grid" style="margin-bottom:12px;">
+                            <div>
+                                <label class="dstudio-label">NAMA PROFIL SUARA</label>
+                                <input type="text" id="cloneVoiceName" class="dstudio-input" placeholder="Mis: Suara Presenter Saya / Pak Budi">
+                            </div>
+                            <div>
+                                <label class="dstudio-label">KARAKTER GENDER SUARA</label>
+                                <select id="cloneVoiceGender" class="dstudio-select" style="width:100%;">
+                                    <option value="female">Perempuan (Timbre Wanita)</option>
+                                    <option value="male">Laki-laki (Timbre Pria)</option>
+                                </select>
+                            </div>
+                            <div style="grid-column:span 2;">
+                                <label class="dstudio-label">UNGGAH SAMPEL SUARA ASLI (5–30 DETIK • MP3 / WAV / M4A / OGG)</label>
+                                <input type="file" id="cloneVoiceFile" accept="audio/*" class="dstudio-file-input">
+                            </div>
+                        </div>
+                        <div id="cloneVoiceAlert" class="hidden" style="margin-bottom:10px;"></div>
+                        <button type="button" id="saveCloneVoiceBtn" class="dstudio-render-btn">🧬 Simpan &amp; Aktifkan Kloning Suara</button>
+
+                        <!-- Saved Cloned Voices List -->
+                        <div id="voiceClonesList" style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
+                            <?php foreach (($voiceClones ?? []) as $vc): ?>
+                                <div class="dstudio-clone-item" data-clone-id="<?= (int) $vc['id'] ?>">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                                        <div>
+                                            <strong style="color:#f8fafc;font-size:13px;">🧬 <?= Helpers::e((string) $vc['name']) ?></strong>
+                                            <span style="font-size:11px;color:#94a3b8;margin-left:6px;">(<?= ($vc['gender'] ?? 'female') === 'male' ? 'Laki-laki' : 'Perempuan' ?>)</span>
+                                        </div>
+                                        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                                            <audio src="<?= Helpers::e((string) $vc['sample_url']) ?>" controls style="height:28px;max-width:190px;"></audio>
+                                            <button type="button" class="dstudio-download-btn use-clone-video-btn" data-clone-id="<?= (int) $vc['id'] ?>" style="padding:5px 10px;font-size:11.5px;">🎬 Pakai di Video AI</button>
+                                            <button type="button" class="dstudio-mini-danger del-clone-btn" data-clone-id="<?= (int) $vc['id'] ?>">🗑 Hapus</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
                     <div class="dstudio-composer-card">
                         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-                            <strong style="color:#f8fafc;font-size:15px;">🎙️ Audio Studio AI — Suara Presenter Indonesia (Gratis)</strong>
+                            <strong style="color:#f8fafc;font-size:15px;">🎙️ Audio Studio AI — Uji &amp; Buat Narasi MP3 (Gratis)</strong>
                             <span class="dstudio-tag-new">48 kHz Stereo</span>
                         </div>
                         <div style="margin-bottom:12px;">
-                            <label class="dstudio-label">PILIH KARAKTER SUARA</label>
+                            <label class="dstudio-label">PILIH KARAKTER SUARA (TERMASUK SUARA KLONING)</label>
                             <select id="voiceOnlySelect" class="dstudio-select" style="width:100%;">
-                                <?php foreach ($voices as $v): ?>
-                                    <option value="<?= Helpers::e($v['id']) ?>"><?= Helpers::e($v['name'] . ' (' . $v['gender'] . ' • ' . $v['role'] . ')') ?></option>
-                                <?php endforeach; ?>
+                                <optgroup id="voiceCloneOptgroup" label="🧬 Suara Kloning Saya" <?= empty($voiceClones) ? 'style="display:none;"' : '' ?>>
+                                    <?php foreach (($voiceClones ?? []) as $vc): ?>
+                                        <option value="clone:<?= (int) $vc['id'] ?>">🧬 [Kloning] <?= Helpers::e((string) $vc['name']) ?> (<?= ($vc['gender'] ?? 'female') === 'male' ? 'Laki-laki' : 'Perempuan' ?>)</option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                                <optgroup label="🎙️ Presenter Bawaan Indonesia">
+                                    <?php foreach ($voices as $v): ?>
+                                        <option value="<?= Helpers::e($v['id']) ?>"><?= Helpers::e($v['name'] . ' (' . $v['gender'] . ' • ' . $v['role'] . ')') ?></option>
+                                    <?php endforeach; ?>
+                                </optgroup>
                             </select>
                         </div>
                         <div style="margin-bottom:12px;">
@@ -466,14 +544,22 @@ $gpuLabel = $gpuOnline ? (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'GPU 
                      ========================================================= -->
                 <div id="panel-gallery" class="studio-panel hidden">
                     <div class="dstudio-composer-card">
-                        <h2 style="margin:0 0 14px;font-size:17px;color:#f8fafc;">📁 Galeri &amp; Riwayat Render Saya</h2>
+                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+                            <h2 style="margin:0;font-size:17px;color:#f8fafc;">📁 Galeri &amp; Riwayat Render Saya</h2>
+                            <?php if (! empty($generations)): ?>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                    <button type="button" id="clearFailedGalleryBtn" class="dstudio-mini-danger" style="padding:6px 12px;font-size:12px;">🧹 Hapus Yang Gagal</button>
+                                    <button type="button" id="clearAllGalleryBtn" class="dstudio-mini-danger" style="padding:6px 12px;font-size:12px;">🗑 Hapus Semua</button>
+                                </div>
+                            <?php endif; ?>
+                        </div>
                         <?php if (empty($generations)): ?>
                             <p style="color:#94a3b8;font-size:13px;">Belum ada riwayat render. Mulai buat video atau gambar pertama Anda!</p>
                         <?php else: ?>
-                            <div class="dstudio-gallery-grid">
+                            <div class="dstudio-gallery-grid" id="galleryGrid">
                                 <?php foreach ($generations as $g): ?>
                                     <?php $mediaUrl = $g['local_file_url'] ?: $g['result_url']; ?>
-                                    <div class="dstudio-gallery-item">
+                                    <div class="dstudio-gallery-item" data-gen-id="<?= (int) $g['id'] ?>">
                                         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
                                             <span style="font-size:10.5px;font-weight:700;color:#94a3b8;"><?= Helpers::e(strtoupper((string) $g['category']) . ' • ' . $g['model_label']) ?></span>
                                             <span class="<?= $g['status'] === 'completed' ? 'dstudio-tag-new' : 'dstudio-tag-hot' ?>"><?= Helpers::e(strtoupper((string) $g['status'])) ?></span>
@@ -484,11 +570,14 @@ $gpuLabel = $gpuOnline ? (string) ($selfHostedHealth['gpu']['gpu_name'] ?? 'GPU 
                                             <img src="<?= Helpers::e((string) $mediaUrl) ?>" alt="Hasil" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;">
                                         <?php endif; ?>
                                         <p style="font-size:12px;color:#94a3b8;margin:8px 0;"><?= Helpers::e(mb_substr((string) $g['prompt'], 0, 110)) ?></p>
-                                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">
+                                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;">
                                             <span style="color:#64748b;"><?= Helpers::formatRp((int) $g['cost_idr']) ?></span>
-                                            <?php if ($mediaUrl): ?>
-                                                <a href="<?= Helpers::e((string) $mediaUrl) ?>" download class="dstudio-download-btn" style="padding:5px 10px;font-size:11.5px;">⬇ Unduh</a>
-                                            <?php endif; ?>
+                                            <div style="display:flex;gap:6px;align-items:center;">
+                                                <?php if ($mediaUrl): ?>
+                                                    <a href="<?= Helpers::e((string) $mediaUrl) ?>" download class="dstudio-download-btn" style="padding:5px 10px;font-size:11.5px;">⬇ Unduh</a>
+                                                <?php endif; ?>
+                                                <button type="button" class="dstudio-mini-danger gallery-del-btn" data-id="<?= (int) $g['id'] ?>">🗑 Hapus</button>
+                                            </div>
                                         </div>
                                     </div>
                                 <?php endforeach; ?>
